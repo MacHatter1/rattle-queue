@@ -1,0 +1,5 @@
+module(name = "lease_example")
+
+bazel_dep(name = "rattle")
+bazel_dep(name = "rattle_queue", version = "0.1.0")
+local_path_override(module_name = "rattle_queue", path = "../rattle-queue")

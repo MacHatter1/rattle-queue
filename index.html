@@ -1,0 +1,168 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="color-scheme" content="light">
+  <meta name="referrer" content="no-referrer">
+  <meta name="description" content="Try to break a Rattle queue. Kill a worker, expire a lease or replay an old acknowledgement. Follow three jobs and compare the browser simulation with native traces.">
+  <meta property="og:title" content="Diamondback · Rattle Queue">
+  <meta property="og:type" content="website">
+  <meta property="og:description" content="Three jobs, two workers. Can you make a job disappear? Try a worker crash, a late acknowledgement or a retry storm.">
+  <meta property="og:image" content="https://machatter1.github.io/rattle-queue/docs/social.png">
+  <meta name="twitter:card" content="summary_large_image">
+  <title>Diamondback · Rattle Queue</title>
+  <link rel="icon" href="docs/icon.svg">
+  <link rel="stylesheet" href="web/style.css">
+  <script src="web/engine.js" defer></script>
+  <script src="web/events.js" defer></script>
+  <script src="web/traces.js" defer></script>
+  <script src="web/floor.js" defer></script>
+  <script src="web/app.js" defer></script>
+</head>
+<body>
+  <svg class="icons" width="0" height="0" aria-hidden="true" xmlns="http://www.w3.org/2000/svg">
+    <symbol id="arrow" viewBox="0 0 24 24"><path d="M6 18 18 6M7 6h11v11"/></symbol>
+    <symbol id="info" viewBox="0 0 24 24"><circle cx="12" cy="12" r="9.5"/><path d="M12 17v-6m0-4h.01"/></symbol>
+    <symbol id="share" viewBox="0 0 24 24"><path d="M4 12v7h16v-7M12 15V3m-5 5 5-5 5 5"/></symbol>
+    <symbol id="play-icon" viewBox="0 0 24 24"><path d="M6 4v16l14-8z" fill="currentColor"/></symbol>
+    <symbol id="pause-icon" viewBox="0 0 24 24"><path d="M6 4v16h3V4zm9 0v16h3V4z" fill="currentColor"/></symbol>
+    <symbol id="step-icon" viewBox="0 0 24 24"><path d="M4 5v14l11-7z" fill="currentColor"/><path d="M19 5v14"/></symbol>
+    <symbol id="reset-icon" viewBox="0 0 24 24"><path d="M3.5 10a9 9 0 1 1 1.6 7M3.5 4v6h6"/></symbol>
+    <symbol id="clock" viewBox="0 0 24 24"><circle cx="12" cy="12" r="9.5"/><path d="M12 6v6l4 2"/></symbol>
+    <symbol id="shut" viewBox="0 0 24 24"><path d="M12 2v9M6.5 5.5a9 9 0 1 0 11 0"/></symbol>
+    <symbol id="check" viewBox="0 0 24 24"><path d="m4.5 12.5 5 5 10-11"/></symbol>
+    <symbol id="circle-check" viewBox="0 0 24 24"><circle cx="12" cy="12" r="9.5"/><path d="m7.5 12.5 3 3 5.5-6.5"/></symbol>
+    <symbol id="close-icon" viewBox="0 0 24 24"><path d="m6 6 12 12M6 18 18 6"/></symbol>
+    <symbol id="forward" viewBox="0 0 24 24"><path d="M3 12h17m-7-7 7 7-7 7"/></symbol>
+    <symbol id="expand" viewBox="0 0 24 24"><path d="m6 9 6 6 6-6"/></symbol>
+    <symbol id="warning" viewBox="0 0 24 24"><path d="M12 3 2 20h20zM12 9v4.5m0 3h.01"/></symbol>
+    <symbol id="package" viewBox="0 0 24 24"><path d="m3 6.5 9-4.5 9 4.5v11L12 22l-9-4.5zm0 0 9 4.5 9-4.5M12 11v11M8 4l9 4.5"/></symbol>
+    <symbol id="down" viewBox="0 0 24 24"><path d="M12 3v12l5-5m-10 0 5 5M3 14v6h18v-6"/></symbol>
+    <symbol id="shield" viewBox="0 0 24 24"><path d="m12 2 8 3v6c0 5-3 8-8 11-5-3-8-6-8-11V5zM8.5 12l2.5 2.5 5-5"/></symbol>
+    <symbol id="panel" viewBox="0 0 24 24"><path d="M3 6h7m5 0h6M3 12h2m5 0h11M3 18h11m5 0h2"/><circle cx="12.5" cy="6" r="2.3"/><circle cx="7.5" cy="12" r="2.3"/><circle cx="16.5" cy="18" r="2.3"/></symbol>
+  </svg>
+  <a class="skip" href="#controls">Skip to queue controls</a>
+  <header>
+    <div class="wrap nav">
+      <div class="brand"><img src="docs/icon.svg" width="37" height="37" alt=""><strong>Diamondback</strong><span>Rattle Queue · Browser simulation</span></div>
+      <div class="nav-actions">
+        <button id="help"><svg aria-hidden="true"><use href="#info"/></svg><span>How it works</span></button>
+        <a href="https://github.com/MacHatter1/rattle-queue" target="_blank" rel="noopener noreferrer">GitHub <svg aria-hidden="true"><use href="#arrow"/></svg></a>
+        <button class="ink" id="share-button"><svg aria-hidden="true"><use href="#share"/></svg><span>Share replay</span></button>
+      </div>
+    </div>
+  </header>
+  <main class="wrap">
+    <noscript>Enable JavaScript to run the queue. The interactive simulation uses only the files in this checkout.</noscript>
+    <div class="intro">
+      <div>
+        <h1>Try to break it.</h1>
+        <p>Three jobs, two workers. Can you make a job disappear?</p>
+      </div>
+      <div class="transport">
+        <label class="select-shell"><span class="sr">Scenario</span>
+          <select id="scenario">
+            <option value="crash">Worker crash</option>
+            <option value="retry">Retry limit</option>
+            <option value="expiry">Lease timeout</option>
+            <option value="clean">Clean run</option>
+            <option value="custom" hidden>Free play</option>
+          </select>
+          <svg aria-hidden="true"><use href="#expand"/></svg>
+        </label>
+        <button id="play" class="gold"><svg aria-hidden="true"><use href="#play-icon"/></svg><span>Play</span></button>
+        <button id="step" title="Advance one event"><svg aria-hidden="true"><use href="#step-icon"/></svg>Step</button>
+        <button id="reset" title="Restore the starting frame"><svg aria-hidden="true"><use href="#reset-icon"/></svg>Reset</button>
+      </div>
+    </div>
+    <div class="grid">
+      <section class="visual" aria-label="Queue simulation">
+        <div class="floor">
+          <div class="floor-head">
+            <h2><span class="lamp" aria-hidden="true"></span><span id="running">Paused</span></h2>
+            <div id="score" aria-live="off"></div>
+            <span class="tick"><svg aria-hidden="true"><use href="#clock"/></svg>Tick <b id="tick">00</b></span>
+          </div>
+          <div class="graphic">
+            <svg id="sorter" viewBox="0 0 880 354" aria-hidden="true"></svg>
+            <button id="bay-select-1" aria-label="Select worker 1 on the floor" aria-pressed="true"></button>
+            <button id="bay-select-2" aria-label="Select worker 2 on the floor" aria-pressed="false"></button>
+          </div>
+          <div id="summary" class="sr"></div>
+          <div class="timeline">
+            <span id="progress">Event 2 / 10</span>
+            <input type="range" min="0" max="10" value="2" id="position" aria-label="Event position">
+            <button id="back" title="Previous event" aria-label="Previous event"><svg aria-hidden="true"><use href="#step-icon"/></svg></button>
+          </div>
+        </div>
+        <div id="current" role="status" aria-live="polite" aria-atomic="true">
+          <div class="callout-icon"><svg aria-hidden="true"><use href="#info"/></svg></div>
+          <div><h2 id="headline"></h2><p id="reason"></p></div>
+        </div>
+      </section>
+      <section class="controls panel" id="controls" tabindex="-1" aria-labelledby="controls-title">
+        <h2 id="controls-title"><svg aria-hidden="true"><use href="#panel"/></svg>Control deck</h2>
+        <div class="segments" role="group" aria-label="Target worker">
+          <button class="w1" id="worker-1" aria-pressed="true"><i></i>Worker 1</button>
+          <button class="w2" id="worker-2" aria-pressed="false"><i></i>Worker 2</button>
+        </div>
+        <div class="worker-detail"><span id="task"></span><span id="attempt"></span></div>
+        <div class="worker-actions">
+          <button id="power"><svg aria-hidden="true"><use href="#shut"/></svg><span>Kill worker</span></button>
+          <button id="claim"><svg aria-hidden="true"><use href="#package"/></svg>Claim next</button>
+          <button id="ack"><svg aria-hidden="true"><use href="#check"/></svg>Complete</button>
+          <button id="fail"><svg aria-hidden="true"><use href="#close-icon"/></svg>Fail job</button>
+        </div>
+        <h3>Lease clock</h3>
+        <div class="pair">
+          <button id="advance">+1 tick</button>
+          <button id="expire">Expire lease</button>
+        </div>
+        <h3>Old acknowledgement</h3>
+        <div class="stale">
+          <label class="select-shell"><span class="sr">Replay job</span>
+            <select id="stale-job">
+              <option value="101">#101</option>
+              <option value="102">#102</option>
+              <option value="103">#103</option>
+            </select>
+            <svg aria-hidden="true"><use href="#expand"/></svg>
+          </label>
+          <button id="stale"><svg aria-hidden="true"><use href="#reset-icon"/></svg>Replay stale ACK</button>
+        </div>
+        <p class="hint" id="token"></p>
+      </section>
+      <section class="history panel" aria-labelledby="history-title">
+        <div class="section-head">
+          <h2 id="history-title">Event history</h2>
+          <div class="filter" role="group" aria-label="History by job">
+            <button aria-pressed="true" data-job="0">All jobs</button>
+            <button aria-pressed="false" data-job="101">#101</button>
+            <button aria-pressed="false" data-job="102">#102</button>
+            <button aria-pressed="false" data-job="103">#103</button>
+          </div>
+        </div>
+        <p id="job-detail" hidden></p>
+        <div class="scroll-log"><ol id="log" aria-label="Event history, newest first"></ol></div>
+      </section>
+      <section class="checks panel" aria-labelledby="checks-title">
+        <div class="section-head">
+          <h2 id="checks-title">Invariant checks</h2>
+          <span id="check-total"></span>
+        </div>
+        <div id="checks"></div>
+        <button id="evidence"><svg aria-hidden="true"><use href="#shield"/></svg><span>Trace details</span><svg aria-hidden="true"><use href="#forward"/></svg></button>
+      </section>
+    </div>
+  </main>
+  <footer class="wrap">
+    <span>Browser simulation · 3 ticks per lease · 3 attempts per job</span>
+    <a href="https://github.com/MacHatter1/rattle-queue/blob/main/docs/simulator.md" target="_blank" rel="noopener noreferrer">Run the native simulator <svg aria-hidden="true"><use href="#arrow"/></svg></a>
+  </footer>
+  <dialog aria-labelledby="title" id="modal">
+    <div class="modal-head"><h2 id="title"></h2><button id="close" aria-label="Close dialog"><svg aria-hidden="true"><use href="#close-icon"/></svg></button></div>
+    <div id="modal-body"></div>
+  </dialog>
+</body>
+</html>

@@ -1,0 +1,136 @@
+//! Deterministic command-line driver for the Diamondback demo.
+#![dialect(Rust)]
+
+use queue_protocol::{DEFAULT_FRAME, Simulation, parse_event, scenario};
+use rattle_cli::{flag, option, parse};
+use std::process::ExitCode;
+
+fn help() {
+    println!("diamondback [-t] [-s crash|retry|expiry|clean | COMMAND ...]");
+    println!("  -t, --trace          Write the initial state and every step as JSON");
+    println!("  -s, --scenario NAME  Run a preset. With no commands the default is crash.");
+    println!("  -j, --jobs HEX       Replace the 8-byte job packet (default {})", DEFAULT_FRAME);
+    println!("  -h, --help           Show this help");
+    println!("  C1/C2 claim     K1/K2 kill       R1/R2 restart");
+    println!("  A1/A2 finish    F1/F2 fail       S101 replay the last released lease for job 101");
+    println!("  T tick          E advance to the earliest outstanding deadline");
+}
+
+// Only validated ASCII command tokens and fixed phase names are interpolated.
+fn json_row(sim: &Simulation, command: &str, accepted: bool) {
+    let q = sim.queue();
+    let live = sim.online();
+    print!("{{\"command\":\"{}\",\"accepted\":{},\"tick\":{},", command, accepted, q.tick());
+    print!("\"online\":[{},{}],\"ready\":[", live[0], live[1]);
+    for (i, id) in q.ready().iter().enumerate() {
+        if i > 0 { print!(","); }
+        print!("{}", id);
+    }
+    print!("],\"jobs\":[");
+    for (i, job) in q.jobs().iter().enumerate() {
+        if i > 0 { print!(","); }
+        print!("{{\"id\":{},\"phase\":\"{}\",\"attempt\":{},", job.id, job.phase.as_str(), job.attempt);
+        print!("\"worker\":{},\"deadline\":{}}}", job.worker, job.deadline);
+    }
+    print!("]}}");
+}
+
+fn text_row(sim: &Simulation, command: &str, accepted: bool) {
+    let q = sim.queue();
+    let status = if accepted { "ok" } else { "rejected" };
+    let word = if command.is_empty() { "start" } else { command };
+    let live = sim.online();
+    print!("tick {}  {} {}  |", q.tick(), word, status);
+    for i in 0..2 {
+        if !live[i] { print!(" worker {} offline |", i + 1); }
+    }
+    for job in q.jobs() {
+        print!(" {} {}", job.id, job.phase.as_str());
+        if let Some(lease) = job.lease() {
+            print!(" W{} #{} until {}", lease.worker, lease.attempt, lease.deadline);
+        }
+        print!(" |");
+    }
+    print!(" ready");
+    for id in q.ready() { print!(" {}", id); }
+    println!();
+}
+
+fn run(sim: &mut Simulation, words: &[&str], trace: bool) -> ExitCode {
+    // Validate all syntax before output so a bad suffix cannot leave a
+    // misleading, partially successful JSON trace on stdout.
+    let mut events = Vec::new();
+    for (i, word) in words.iter().enumerate() {
+        let Some(event) = parse_event(word) else {
+            eprintln!("invalid command at position {}. Try --help.", i + 1);
+            return ExitCode::FAILURE;
+        };
+        events.push(event);
+    }
+    if trace {
+        print!("[");
+        json_row(sim, "", true);
+    } else {
+        text_row(sim, "", true);
+    }
+    for (i, event) in events.into_iter().enumerate() {
+        let accepted = sim.apply(event);
+        assert!(sim.queue().valid());
+        if trace {
+            print!(",");
+            json_row(sim, words[i], accepted);
+        } else {
+            text_row(sim, words[i], accepted);
+        }
+    }
+    if trace { println!("]"); }
+    ExitCode::SUCCESS
+}
+
+fn main() -> ExitCode {
+    let schema = [
+        flag("help", Some('h')),
+        flag("trace", Some('t')),
+        option("scenario", Some('s')),
+        option("jobs", Some('j')),
+    ];
+    let mut args = Vec::new();
+    for (index, raw) in std::env::args_os().skip(1).enumerate() {
+        let Ok(word) = raw.into_string() else {
+            eprintln!("argument {}: expected UTF-8 text", index + 1);
+            return ExitCode::FAILURE;
+        };
+        args.push(word);
+    }
+    let options = match parse(&args, &schema) {
+        Ok(found) => found,
+        Err(e) => {
+            eprintln!("argument {}: {}", e.index + 1, e.message());
+            return ExitCode::FAILURE;
+        }
+    };
+    if options.has("help") {
+        help();
+        return ExitCode::SUCCESS;
+    }
+    if options.count("scenario") > 1 || options.count("jobs") > 1 {
+        eprintln!("supply --scenario and --jobs at most once each");
+        return ExitCode::FAILURE;
+    }
+    if options.has("scenario") && !options.positional.is_empty() {
+        eprintln!("use either --scenario or a command sequence");
+        return ExitCode::FAILURE;
+    }
+    let Some(mut sim) = Simulation::from_hex(options.get("jobs").unwrap_or(DEFAULT_FRAME)) else {
+        eprintln!("invalid jobs packet. Expected DQ, version 1, count 3 and three distinct byte IDs.");
+        return ExitCode::FAILURE;
+    };
+    if !options.positional.is_empty() {
+        return run(&mut sim, &options.positional, options.has("trace"));
+    }
+    let Some(words) = scenario(options.get("scenario").unwrap_or("crash")) else {
+        eprintln!("unknown scenario. Try crash, retry, expiry or clean.");
+        return ExitCode::FAILURE;
+    };
+    run(&mut sim, &words, options.has("trace"))
+}

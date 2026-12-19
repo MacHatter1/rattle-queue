@@ -1,0 +1,137 @@
+//! Diamondback. Checked transitions for one job, composed by a FIFO queue.
+//! Ignore a rejected command without changing a single job field.
+
+mod queue;
+pub use queue::Queue;
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Phase {
+    Ready,
+    Leased,
+    Done,
+    Dead,
+}
+
+/// A copy of a job's state. Only leased jobs have a worker and a deadline.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Job {
+    pub id: u32,
+    pub phase: Phase,
+    pub attempt: u8,
+    pub worker: u8,
+    pub deadline: u32,
+}
+
+/// Carry this receipt from claim to completion. Attempts are per job.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Lease {
+    pub id: u32,
+    pub worker: u8,
+    pub attempt: u8,
+    pub deadline: u32,
+}
+
+#[total]
+pub fn fresh(id: u32) -> Job
+    ensures {
+        (result.id ≡ id) × (result.phase ≡ types.Ready) × (result.attempt ≡ 0) ×
+        (result.worker ≡ 0) × (result.deadline ≡ 0)
+    }
+{
+    Job { id, phase: Phase::Ready, attempt: 0, worker: 0, deadline: 0 }
+}
+
+/// Grant exactly the next attempt, or preserve the entire previous state.
+#[total]
+pub fn grant(job: &mut Job, worker: u8, busy: bool, now: u32, ttl: u32, limit: u8) -> bool
+    ensures eligible { result ≡ true ↔ specs.available job.old worker busy now ttl limit }
+    ensures refused { result ≡ false → job.new ≡ job.old }
+    ensures issued {
+        result ≡ true →
+        (job.new.id ≡ job.old.id) × (job.new.phase ≡ types.Leased) ×
+        (job.new.attempt ≡ job.old.attempt + 1) × (job.new.attempt ≤ limit) ×
+        (job.new.worker ≡ worker) × (job.new.deadline ≡ now + ttl) ×
+        (now < job.new.deadline)
+    }
+{
+    match job.phase {
+        Phase::Ready => (),
+        _ => return false,
+    }
+    if worker == 0 || busy || job.attempt >= limit || ttl == 0 || ttl > u32::MAX - now {
+        return false;
+    }
+    job.attempt += 1;
+    job.worker = worker;
+    job.deadline = now + ttl;
+    job.phase = Phase::Leased;
+    true
+}
+
+/// Check every part of a receipt, including the exclusive time boundary.
+#[total]
+pub fn authorizes(job: Job, receipt: Lease, now: u32) -> bool
+    ensures { result ≡ true ↔ specs.owns job receipt now }
+{
+    match job.phase {
+        Phase::Leased => (),
+        _ => return false,
+    }
+    job.id == receipt.id && job.worker == receipt.worker &&
+        job.attempt == receipt.attempt && job.deadline == receipt.deadline &&
+        now < job.deadline
+}
+
+/// A timeout and a negative acknowledgement share the same retry budget.
+#[total]
+pub fn after_failure(attempt: u8, limit: u8) -> Phase
+    ensures { result ≡ specs.after_failure attempt limit }
+{
+    if attempt < limit { Phase::Ready } else { Phase::Dead }
+}
+
+/// Complete or fail a job. A prior receipt cannot change a later attempt.
+#[total]
+pub fn settle(job: &mut Job, receipt: Lease, now: u32, success: bool, limit: u8) -> bool
+    ensures eligible { result ≡ true ↔ specs.owns job.old receipt now }
+    ensures refused { result ≡ false → job.new ≡ job.old }
+    ensures released {
+        result ≡ true →
+        (job.new.id ≡ job.old.id) × (job.new.attempt ≡ job.old.attempt) ×
+        (job.new.worker ≡ 0) × (job.new.deadline ≡ 0) ×
+        (job.new.phase ≡ cond success types.Done (specs.after_failure job.old.attempt limit))
+    }
+{
+    if !authorizes(*job, receipt, now) {
+        return false;
+    }
+    job.phase = if success { Phase::Done } else { after_failure(job.attempt, limit) };
+    job.worker = 0;
+    job.deadline = 0;
+    true
+}
+
+/// Release an elapsed lease once. A ready or terminal job never expires.
+#[total]
+pub fn expire(job: &mut Job, now: u32, limit: u8) -> bool
+    ensures due { result ≡ true ↔ ((job.old.phase ≡ types.Leased) × (job.old.deadline ≤ now)) }
+    ensures refused { result ≡ false → job.new ≡ job.old }
+    ensures released {
+        result ≡ true →
+        (job.new.id ≡ job.old.id) × (job.new.attempt ≡ job.old.attempt) ×
+        (job.new.worker ≡ 0) × (job.new.deadline ≡ 0) ×
+        (job.new.phase ≡ specs.after_failure job.old.attempt limit)
+    }
+{
+    match job.phase {
+        Phase::Leased => (),
+        _ => return false,
+    }
+    if now < job.deadline {
+        return false;
+    }
+    job.phase = after_failure(job.attempt, limit);
+    job.worker = 0;
+    job.deadline = 0;
+    true
+}

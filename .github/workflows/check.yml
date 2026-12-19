@@ -1,0 +1,101 @@
+name: Check Diamondback
+on: [push, pull_request, workflow_dispatch]
+permissions:
+  contents: read
+
+defaults:
+  run:
+    shell: bash
+    working-directory: rattle-queue
+
+jobs:
+  portable:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
+          path: rattle-queue
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
+          repository: MacHatter1/rattle-bytes
+          ref: 98c07161c89a4215feb3e79b1b2eec03939fade2
+          path: rattle-bytes
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
+          repository: MacHatter1/rattle-parse
+          ref: af7f045f408154bd3fb76256f65c1a686ff9363e
+          path: rattle-parse
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
+          repository: MacHatter1/rattle-cli
+          ref: 5ae3c446ad318c09bda658a854c50c3a27439d66
+          path: rattle-cli
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7
+        with:
+          node-version: 24
+          package-manager-cache: false
+      - name: Compare executable bodies with the portable tests
+        run: |
+          python3 -B scripts/portable.py
+          python3 -B tests/portable.py --all-ids --check web/traces.js
+      - run: npm test
+      - run: npm ci --ignore-scripts
+      - run: npx playwright install --with-deps chromium firefox webkit
+      - run: BROWSER=chromium npm run test:browser
+      - run: BROWSER=firefox npm run test:browser
+      - run: BROWSER=webkit npm run test:browser
+
+  native:
+    # The research compiler should only process trusted inputs. Proof artifacts
+    # stay on this runner, including when the consumer builds its own module.
+    if: github.event_name != 'pull_request' && github.ref_name == github.event.repository.default_branch
+    runs-on: ubuntu-24.04
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
+          path: rattle-queue
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
+          repository: MacHatter1/rattle-bytes
+          ref: 98c07161c89a4215feb3e79b1b2eec03939fade2
+          path: rattle-bytes
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
+          repository: MacHatter1/rattle-parse
+          ref: af7f045f408154bd3fb76256f65c1a686ff9363e
+          path: rattle-parse
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
+          repository: MacHatter1/rattle-cli
+          ref: 5ae3c446ad318c09bda658a854c50c3a27439d66
+          path: rattle-cli
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7
+        with:
+          node-version: 24
+          package-manager-cache: false
+      - uses: rattle-tools/setup-rattle@04c1b83591a5d5435658aaa8b92043b7b97a53cb # v1
+        with:
+          version: '0.1.0'
+          sha256: '94dc2f19f27feeee0e90350d67dbfc0f532b18d9d28e5c50a3641145bb983963'
+          cache: 'false'
+      - name: Check the contracts, exercise the API and compare native results
+        run: |
+          bazel --batch build --jobs=3 --disk_cache="$RUNNER_TEMP/local-rattle-cache" //:rattle_queue //simulator:diamondback //tests:failure_tests
+          bazel-bin/tests/failure_tests
+          python3 -B tests/replay.py bazel-bin/simulator/diamondback --all-ids --check web/traces.js
+          node scripts/crosscheck.cjs
+      - name: Import from an external Bazel module
+        run: |
+          cp -R examples/consumer ../consumer
+          (cd ../consumer && bazel --batch build --jobs=3 --disk_cache="$RUNNER_TEMP/local-rattle-cache" //:lease_example @rattle_queue//:rattle_queue)
+          ../consumer/bazel-bin/lease_example

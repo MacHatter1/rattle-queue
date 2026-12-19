@@ -1,0 +1,18 @@
+{
+  "name": "rattle-queue-demo",
+  "private": true,
+  "version": "0.1.0",
+  "license": "MIT",
+  "description": "Diamondback · Interactive demo and verification tools for Rattle Queue",
+  "scripts": {
+    "test": "node --test test/*.test.cjs",
+    "test:browser": "node test/browser.cjs"
+  },
+  "engines": {
+    "node": ">=24"
+  },
+  "devDependencies": {
+    "@axe-core/playwright": "4.14.1",
+    "playwright": "1.66.1"
+  }
+}

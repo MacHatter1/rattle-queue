@@ -1,0 +1,152 @@
+//! The simulator owns worker availability and delayed messages. The queue
+//! itself owns the clock, lease identities, admission order and job states.
+#![dialect(Rust)]
+
+use rattle_bytes::{read_u8, read_u16_be, remaining, take_bytes};
+use rattle_parse::{decimal_u8, digit, end, hex_byte, range};
+use rattle_queue::{Lease, Queue};
+
+/// DQ, format 1, big-endian job count 3, followed by three distinct byte IDs.
+pub const DEFAULT_FRAME: &str = "4451010003656667";
+
+pub fn scenario(name: &str) -> Option<Vec<&'static str>> {
+    match name {
+        "crash" => Some(vec!["C1", "C2", "K1", "A2", "E", "C2", "A2", "C2", "S101", "A2"]),
+        "retry" => Some(vec!["C1", "F1", "C1", "A1", "C1", "A1", "C1", "F1", "C2", "F2", "S101"]),
+        "expiry" => Some(vec!["C1", "T", "T", "T", "A1", "C2", "C1", "E", "S101"]),
+        "clean" => Some(vec!["C1", "C2", "A1", "A2", "C1", "A1"]),
+        _ => None,
+    }
+}
+
+/// Parse the complete token before any state change. The fields are private
+/// so an event cannot hold an invalid worker number.
+#[derive(Clone, Copy)]
+pub struct Event {
+    verb: u8,
+    argument: u8,
+}
+
+pub fn parse_event(word: &str) -> Option<Event> {
+    let bytes = word.as_bytes();
+    let (verb, at) = range(bytes, 0, b'A', b'Z')?;
+    let (argument, next) = match verb {
+        b'T' | b'E' => (0, at),
+        b'C' | b'K' | b'R' | b'A' | b'F' => {
+            let (worker, next) = digit(bytes, at)?;
+            if worker != 1 && worker != 2 { return None; }
+            (worker, next)
+        }
+        b'S' => {
+            let (id, next) = decimal_u8(bytes, at)?;
+            if next > at + 1 && bytes[at] == b'0' { return None; }
+            (id, next)
+        }
+        _ => return None,
+    };
+    end(bytes, next)?;
+    Some(Event { verb, argument })
+}
+
+pub struct Simulation {
+    queue: Queue,
+    online: [bool; 2],
+    // Indexed by the small, stable position of the job in queue.jobs().
+    delayed: [Option<Lease>; 3],
+}
+
+impl Simulation {
+    /// The transport accepts exactly one eight-byte frame encoded as hex.
+    pub fn from_hex(text: &str) -> Option<Self> {
+        let bytes = text.as_bytes();
+        let mut frame = [0u8; 8];
+        let mut at = 0;
+        for slot in &mut frame {
+            let (value, next) = hex_byte(bytes, at)?;
+            *slot = value;
+            at = next;
+        }
+        end(bytes, at)?;
+        Self::from_frame(&frame)
+    }
+
+    /// Packet admission is atomic. A malformed packet exposes no partial queue.
+    pub fn from_frame(input: &[u8]) -> Option<Self> {
+        let mut cursor = 0;
+        if take_bytes(input, &mut cursor, 2)? != b"DQ" { return None; }
+        if read_u8(input, &mut cursor)? != 1 { return None; }
+        let count = read_u16_be(input, &mut cursor)?;
+        if count != 3 || remaining(input, cursor) != 3 { return None; }
+        let mut queue = Queue::new();
+        for _ in 0..count {
+            let id = read_u8(input, &mut cursor)?;
+            if !queue.enqueue(id as u32) { return None; }
+        }
+        Some(Self { queue, online: [true, true], delayed: [None; 3] })
+    }
+
+    pub fn queue(&self) -> &Queue {
+        &self.queue
+    }
+
+    pub fn online(&self) -> [bool; 2] {
+        self.online
+    }
+
+    pub fn delayed(&self, id: u32) -> Option<Lease> {
+        for (i, job) in self.queue.jobs().iter().enumerate() {
+            if job.id == id { return self.delayed[i]; }
+        }
+        None
+    }
+
+    /// A syntactically valid event may still be rejected. Unavailable workers
+    /// cannot respond, but their existing leases keep ticking inside the queue.
+    pub fn apply(&mut self, event: Event) -> bool {
+        let arg = event.argument;
+        let prior = [self.queue.lease(1), self.queue.lease(2)];
+        let accepted = match event.verb {
+            b'T' => self.queue.step(),
+            b'E' => self.queue.expire_next(),
+            b'S' => match self.delayed(arg as u32) {
+                Some(old) => self.queue.ack(old),
+                None => false,
+            },
+            b'K' | b'R' => {
+                let online = &mut self.online[(arg - 1) as usize];
+                let requested = event.verb == b'R';
+                if *online == requested { return false; }
+                *online = requested;
+                true
+            }
+            _ => {
+                if !self.online[(arg - 1) as usize] { return false; }
+                if event.verb == b'C' {
+                    self.queue.claim(arg).is_some()
+                } else {
+                    let Some(token) = self.queue.lease(arg) else { return false; };
+                    if event.verb == b'A' {
+                        self.queue.ack(token)
+                    } else {
+                        self.queue.fail(token)
+                    }
+                }
+            }
+        };
+
+        // E may release both workers at once. Retain the actual old token, even
+        // when the very same worker later receives another attempt at this job.
+        if accepted {
+            for &entry in &prior {
+                if let Some(old) = entry {
+                    if self.queue.lease(old.worker).is_none() {
+                        for (i, job) in self.queue.jobs().iter().enumerate() {
+                            if job.id == old.id { self.delayed[i] = Some(old); }
+                        }
+                    }
+                }
+            }
+        }
+        accepted
+    }
+}

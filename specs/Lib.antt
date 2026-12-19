@@ -1,0 +1,20 @@
+from RattleGenerated.Prelude use Bool, false, ℕ, ◌≡◌, ◌≢◌, ◌≤◌, ◌<◌, ◌+◌
+from Rattle.rattle_queue.types use Job, Lease, Ready, Leased, Phase, Dead
+from RattleGenerated.Prelude use cond, ltb
+
+-- A busy worker cannot acquire a second job. Neither counter may wrap.
+abbrev pub available : Job → ℕ → Bool → ℕ → ℕ → ℕ → Type 0
+available job worker busy now ttl limit =
+    (job.phase ≡ Ready) × (worker ≢ 0) × (busy ≡ false) ×
+    (job.attempt < limit) × (0 < ttl) × (now + ttl ≤ 4294967295)
+
+-- The deadline is exclusive. A matching ID alone never authorizes a write.
+abbrev pub owns : Job → Lease → ℕ → Type 0
+owns job receipt now =
+    (job.phase ≡ Leased) × (job.id ≡ receipt.id) ×
+    (job.worker ≡ receipt.worker) × (job.attempt ≡ receipt.attempt) ×
+    (job.deadline ≡ receipt.deadline) × (now < job.deadline)
+
+-- Attempt counts include the original delivery.
+abbrev pub after_failure : ℕ → ℕ → Phase
+after_failure attempt limit = cond (ltb attempt limit) Ready Dead

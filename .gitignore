@@ -1,0 +1,39 @@
+# Bazel workspaces and generated proofs
+bazel-*
+MODULE.bazel.lock
+user.bazelrc
+.bazelrc.user
+*.oantt
+
+# Local builds and scratch
+target/
+*.rlib
+*.rmeta
+*.o
+*.tmp
+*.swp
+__pycache__/
+*.py[cod]
+.venv/
+.DS_Store
+._*
+.idea/
+.vscode/
+
+# Browser checks
+node_modules/
+coverage/
+playwright-report/
+test-results/
+npm-debug.log*
+*.tgz
+
+# Credentials and local configuration
+.env
+.env.*
+!.env.example
+*.local
+.npmrc
+*.pem
+*.key
+*.p12

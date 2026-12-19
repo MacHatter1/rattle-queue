@@ -1,0 +1,33 @@
+#![dialect(Rust)]
+
+use rattle_queue::{Phase, Queue};
+
+fn main() {
+    let mut q = Queue::new();
+    assert!(q.enqueue(101));
+    assert!(q.enqueue(102));
+    let first = q.claim(1).unwrap();
+    assert_eq!(first.id, 101);
+    assert!(!q.enqueue(101));
+    assert!(q.claim(1).is_none());
+
+    // Worker 1 stops responding. Its expired job goes behind job 102.
+    assert!(q.expire_next());
+    assert_eq!(q.tick(), 3);
+    assert_eq!(q.ready(), &[102u32, 101u32]);
+    let second = q.claim(2).unwrap();
+    assert_eq!(second.id, 102);
+    assert!(q.ack(second));
+
+    // Even the original worker must use a fresh receipt after a retry.
+    let retry = q.claim(1).unwrap();
+    assert_eq!(retry.id, 101);
+    assert_eq!(retry.attempt, 2);
+    assert!(!q.ack(first));
+    assert_eq!(q.lease(1), Some(retry));
+    assert!(q.ack(retry));
+    assert_eq!(q.job(101).unwrap().phase, Phase::Done);
+    assert!(!q.ack(retry));
+    assert!(q.valid());
+    println!("job {} completed on attempt {}. Stale receipt rejected.", retry.id, retry.attempt);
+}

@@ -1,0 +1,247 @@
+//! Collection management stays separate from the checked transitions in lib.rt.
+#![dialect(Rust)]
+
+use crate::{Job, Lease, Phase, expire, fresh, grant, settle};
+
+impl Phase {
+    pub fn as_str(&self) -> &'static str {
+        match self {
+            Phase::Ready => "ready",
+            Phase::Leased => "leased",
+            Phase::Done => "done",
+            Phase::Dead => "dead",
+        }
+    }
+}
+
+impl Job {
+    /// Recover the receipt of the current owner from a snapshot.
+    pub fn lease(&self) -> Option<Lease> {
+        if self.phase != Phase::Leased {
+            return None;
+        }
+        Some(Lease {
+            id: self.id,
+            worker: self.worker,
+            attempt: self.attempt,
+            deadline: self.deadline,
+        })
+    }
+}
+
+/// One in-memory queue. Jobs remain addressable after they finish.
+/// A single owner serializes admissions, lease changes and logical time.
+pub struct Queue {
+    now: u32,
+    ttl: u32,
+    limit: u8,
+    jobs: Vec<Job>,
+    pending: Vec<u32>,
+    head: usize,
+}
+
+impl Queue {
+    /// Three ticks per lease, with at most three attempts per job.
+    pub fn new() -> Self {
+        Self::with_limits(3, 3).unwrap()
+    }
+
+    /// Both limits must be positive. The first claim counts as attempt one.
+    pub fn with_limits(lease_ticks: u32, max_attempts: u8) -> Option<Self> {
+        if lease_ticks == 0 || max_attempts == 0 {
+            return None;
+        }
+        Some(Self {
+            now: 0,
+            ttl: lease_ticks,
+            limit: max_attempts,
+            jobs: Vec::new(),
+            pending: Vec::new(),
+            head: 0,
+        })
+    }
+
+    /// Current logical time. No wall-clock reads or background timers.
+    pub fn tick(&self) -> u32 {
+        self.now
+    }
+
+    /// One row per admitted ID, in increasing ID order.
+    pub fn jobs(&self) -> &[Job] {
+        self.jobs.as_slice()
+    }
+
+    /// Only available jobs, in the exact order in which they will be claimed.
+    pub fn ready(&self) -> &[u32] {
+        &self.pending[self.head..]
+    }
+
+    fn locate(&self, id: u32) -> Result<usize, usize> {
+        self.jobs.binary_search_by_key(&id, |job| job.id)
+    }
+
+    /// A private copy of one row. Editing the copy cannot modify this queue.
+    pub fn job(&self, id: u32) -> Option<Job> {
+        match self.locate(id) {
+            Ok(i) => Some(self.jobs[i]),
+            Err(_) => None,
+        }
+    }
+
+    /// Reject a duplicate, even if the original job is done or dead.
+    pub fn enqueue(&mut self, id: u32) -> bool {
+        let slot = match self.locate(id) {
+            Ok(_) => return false,
+            Err(i) => i,
+        };
+        self.jobs.push(fresh(id));
+        self.jobs[slot..].rotate_right(1);
+        self.pending.push(id);
+        true
+    }
+
+    pub fn lease(&self, worker: u8) -> Option<Lease> {
+        for job in &self.jobs {
+            if job.worker == worker && job.phase == Phase::Leased {
+                return job.lease();
+            }
+        }
+        None
+    }
+
+    /// Reserve the head. Never remove it on refusal or unrepresentable time.
+    pub fn claim(&mut self, worker: u8) -> Option<Lease> {
+        if self.head == self.pending.len() {
+            return None;
+        }
+        let slot = self.locate(self.pending[self.head]).unwrap();
+        let busy = self.lease(worker).is_some();
+        if !grant(&mut self.jobs[slot], worker, busy, self.now, self.ttl, self.limit) {
+            return None;
+        }
+        self.head += 1;
+        // Reclaim consumed space only when it accounts for at least half
+        // the buffer, keeping removal amortized constant time.
+        let left = self.pending.len() - self.head;
+        if self.head >= left {
+            self.pending.rotate_left(self.head);
+            self.pending.truncate(left);
+            self.head = 0;
+        }
+        self.jobs[slot].lease()
+    }
+
+    fn release(&mut self, receipt: Lease, success: bool) -> bool {
+        let slot = match self.locate(receipt.id) {
+            Ok(i) => i,
+            Err(_) => return false,
+        };
+        if !settle(&mut self.jobs[slot], receipt, self.now, success, self.limit) {
+            return false;
+        }
+        if self.jobs[slot].phase == Phase::Ready {
+            self.pending.push(receipt.id);
+        }
+        true
+    }
+
+    pub fn ack(&mut self, receipt: Lease) -> bool {
+        self.release(receipt, true)
+    }
+
+    pub fn fail(&mut self, receipt: Lease) -> bool {
+        self.release(receipt, false)
+    }
+
+    fn earliest(&self) -> Option<u32> {
+        let mut next = None;
+        for job in &self.jobs {
+            if job.phase == Phase::Leased {
+                match next {
+                    Some(time) if time <= job.deadline => (),
+                    _ => next = Some(job.deadline),
+                }
+            }
+        }
+        next
+    }
+
+    /// Move to an absolute tick. Earlier expirations enter the FIFO first.
+    /// Jobs that expire together enter in ascending job ID order.
+    pub fn advance(&mut self, to: u32) -> bool {
+        if to <= self.now {
+            return false;
+        }
+        while let Some(deadline) = self.earliest() {
+            if deadline > to {
+                break;
+            }
+            for job in &mut self.jobs {
+                if expire(job, deadline, self.limit) && job.phase == Phase::Ready {
+                    self.pending.push(job.id);
+                }
+            }
+        }
+        self.now = to;
+        true
+    }
+
+    pub fn step(&mut self) -> bool {
+        if self.now == u32::MAX {
+            return false;
+        }
+        self.advance(self.now + 1)
+    }
+
+    pub fn expire_next(&mut self) -> bool {
+        match self.earliest() {
+            Some(time) => self.advance(time),
+            None => false,
+        }
+    }
+
+    /// Audit accounting and exclusivity without modifying any queue state.
+    pub fn valid(&self) -> bool {
+        if self.limit == 0 || self.ttl == 0 || self.head > self.pending.len() {
+            return false;
+        }
+        let mut seen = [false; 256];
+        let mut ready_count = 0;
+        for i in 0..self.jobs.len() {
+            let job = self.jobs[i];
+            if i > 0 && self.jobs[i - 1].id >= job.id {
+                return false;
+            }
+            if job.attempt > self.limit {
+                return false;
+            }
+            if job.phase != Phase::Leased && (job.worker != 0 || job.deadline != 0) {
+                return false;
+            }
+            match job.phase {
+                Phase::Ready => {
+                    if job.attempt == self.limit || !self.ready().contains(&job.id) {
+                        return false;
+                    }
+                    ready_count += 1;
+                }
+                Phase::Leased => {
+                    let index = job.worker as usize;
+                    if index == 0 || seen[index] || job.attempt == 0 || job.deadline <= self.now {
+                        return false;
+                    }
+                    seen[index] = true;
+                }
+                Phase::Done => {
+                    if job.attempt == 0 { return false; }
+                }
+                Phase::Dead => {
+                    if job.attempt != self.limit { return false; }
+                }
+            }
+        }
+        // Distinct job IDs, every Ready ID present, and equal lengths together
+        // rule out duplicates and foreign IDs in the FIFO.
+        ready_count == self.ready().len()
+    }
+}

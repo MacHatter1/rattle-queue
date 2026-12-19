@@ -1,0 +1,15 @@
+load("@rattle//bazel:rules.bzl", "rattle_library")
+
+rattle_library(
+    name = "queue_protocol",
+    visibility = [
+        "//simulator:__pkg__",
+        "//tests:__pkg__",
+    ],
+    deps = [
+        "//:rattle_queue",
+        "@rattle_bytes//:rattle_bytes",
+        "@rattle_parse//:rattle_parse",
+        "@rattle//library/std",
+    ],
+)
