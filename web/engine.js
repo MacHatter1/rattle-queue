@@ -110,20 +110,23 @@
   }
 
   function evidence(rows, traces) {
-    const candidates = Object.entries(commands).filter(([, list]) =>
-      rows.every((row, i) => i === 0 || list[i - 1] === row.command))
-    if (!candidates.length) return { kind: 'custom' }
-    const available = candidates.filter(([name]) => Array.isArray(traces?.[name]))
-    if (!available.length) return { kind: 'unavailable' }
-    for (const [name, script] of available) {
-      const records = traces[name]
-      const mismatch = rows.findIndex((row, i) => !same(row, records[i]))
-      if (mismatch !== -1) return { kind: 'mismatch', name, index: mismatch }
-      if (script.length + 1 === rows.length && records.length !== rows.length) {
-        return { kind: 'mismatch', name, index: rows.length }
+    // Compare each shared prefix before a later command can rule it out.
+    const recorded = name => Array.isArray(traces?.[name])
+    let candidates = Object.keys(commands)
+    for (const [index, row] of rows.entries()) {
+      if (index) candidates = candidates.filter(name => commands[name][index - 1] === row.command)
+      if (!candidates.length) return { kind: 'custom' }
+      for (const name of candidates) {
+        if (!recorded(name)) continue
+        const records = traces[name]
+        if (!same(row, records[index])) return { kind: 'mismatch', name, index }
+        if (index === commands[name].length && records.length > index + 1) {
+          return { kind: 'mismatch', name, index: index + 1 }
+        }
       }
     }
-    return { kind: 'matched', names: available.map(([name]) => name), count: rows.length }
+    const names = candidates.filter(recorded)
+    return names.length ? { kind: 'matched', names, count: rows.length } : { kind: 'unavailable' }
   }
 
   // Each predicate examines the saved history. Passing these runtime checks
@@ -136,14 +139,16 @@
         return same(row.jobs.map(j => j.id), ids) && same(ready, [...row.ready].sort((a, b) => a - b)) &&
           row.jobs.every(j => ['ready', 'leased', 'dead', 'done'].includes(j.phase))
       }],
-      ['leases', 'Exclusive leases', 'Each active lease belongs to one worker. No worker owns two jobs. A stopped worker can still hold its lease until expiry.', row => {
+      ['leases', 'Exclusive leases', 'No worker owns two jobs. A lease keeps its worker, attempt and deadline until release, even if the worker stops.', (row, prev) => {
         const active = new Set()
         return row.jobs.every(job => {
           if (job.phase !== 'leased') return job.worker === 0 && job.deadline === 0
           if (![1, 2].includes(job.worker) || active.has(job.worker) ||
             !(job.deadline > row.tick && job.deadline <= row.tick + 3)) return false
           active.add(job.worker)
-          return true
+          const old = prev && find(prev, job.id)
+          if (old?.phase === 'leased') return same(job, old)
+          return old?.phase === 'ready' && row.accepted && row.command === 'C' + job.worker && prev.online[job.worker - 1]
         })
       }],
       ['retries', 'Attempt limit', 'Only a new claim increments the attempt. A job can be leased at most three times.', (row, prev) =>

@@ -132,6 +132,20 @@ test('play, pause, reset, timeline and stale receipt during a new lease', async 
   assert.equal(await button(page, 'All jobs').getAttribute('aria-pressed'), 'true')
 })
 
+test('selecting a worker preserves the chosen receipt until the next replay event', async t => {
+  const page = await open(t, { hash: '#crash/9' })
+  const job = page.getByLabel('Replay job')
+  await job.selectOption('102')
+  await click(page, 'Worker 2')
+  assert.equal(await job.inputValue(), '102')
+  await click(page, 'Replay stale ACK')
+  assert.match(await status(page), /Duplicate ACK blocked for #102/)
+  await click(page, 'Previous event')
+  assert.equal(await job.inputValue(), '101')
+  await click(page, 'Step')
+  assert.equal(await job.inputValue(), '102')
+})
+
 test('manual failure, recovery, duplicate completion, rewind and shared replay', async t => {
   const page = await open(t, { motion: true })
   await click(page, 'Claim next')
@@ -205,6 +219,9 @@ test('a changed trace stops playback visibly and a missing recording cannot matc
   await click(page, 'Play')
   await page.clock.runFor(12000)
   assert.equal(await slider(page).inputValue(), '3')
+  assert.match(await status(page), /Native trace mismatch.*Event 3/s)
+  await click(page, '+1 tick')
+  assert.equal(await slider(page).inputValue(), '4')
   assert.match(await status(page), /Native trace mismatch.*Event 3/s)
   await click(page, 'Native trace mismatch · Trace details')
   assert.match(await page.getByRole('dialog').innerText(), /"tick":84/)

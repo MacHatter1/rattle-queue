@@ -43,6 +43,16 @@ test('each invariant has a negative control', () => {
   }
 })
 
+test('a live lease keeps its worker, attempt and deadline until release', () => {
+  for (const [field, value] of [['worker', 2], ['attempt', 2], ['deadline', 4]]) {
+    const rows = replay(['C1', 'T', 'A1'])
+    rows[2].jobs[0][field] = value
+    if (field === 'worker') rows[3].command = 'A2'
+    const check = invariants(rows).find(t => t.id === 'leases')
+    assert.equal(check.index, 2, field)
+  }
+})
+
 test('three failures exhaust the attempt budget and the job cannot be reclaimed', () => {
   const rows = replay([...scenarios.retry, 'C1', 'C2', 'E', 'S101'])
   const final = rows.at(-1)
@@ -69,4 +79,21 @@ test('incomplete or altered evidence cannot count as a native match', () => {
   assert.equal(evidence(rows, bad).kind, 'mismatch')
   assert.equal(evidence(rows, {}).kind, 'unavailable')
   assert.equal(evidence(replay(['K2']), QUEUE_TRACES).kind, 'custom')
+})
+
+test('a custom branch retains mismatches only in its recorded prefix', () => {
+  const bad = structuredClone(QUEUE_TRACES)
+  bad.crash[3].tick = 84
+  const rows = replay(['C1', 'C2', 'K1', 'T'])
+  assert.deepEqual(evidence(rows, bad), { kind: 'mismatch', name: 'crash', index: 3 })
+  assert.equal(evidence(rows.slice(0, 3), bad).kind, 'matched')
+  assert.equal(evidence(replay(['C1', 'C2', 'T']), bad).kind, 'custom')
+  assert.equal(evidence(rows, QUEUE_TRACES).kind, 'custom')
+})
+
+test('shared prefixes report the earliest mismatch across recordings', () => {
+  const bad = structuredClone(QUEUE_TRACES)
+  bad.crash[2].tick++
+  bad.clean[1].tick++
+  assert.deepEqual(evidence(replay(['C1', 'C2']), bad), { kind: 'mismatch', name: 'clean', index: 1 })
 })

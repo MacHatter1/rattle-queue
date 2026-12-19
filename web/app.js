@@ -63,6 +63,12 @@
     events = rows.map((_, i) => window.describeQueueEvent(rows, i))
   }
 
+  function selectEvent(pos) {
+    index = pos
+    const command = rows[index].command
+    if (command[0] === 'S') $('stale-job').value = command.slice(1)
+  }
+
   function start(name, pos = name === 'crash' ? 2 : 0, list = scenarios[name]) {
     pause()
     original = name === 'custom' ? 'crash' : name
@@ -71,7 +77,7 @@
     filter = 0
     $('stale-job').value = '101'
     prepare(list)
-    index = pos
+    selectEvent(pos)
     invite = name !== 'custom' && pos === (name === 'crash' ? 2 : 0)
     render(false)
   }
@@ -101,7 +107,7 @@
   function seek(pos, autoplay = false) {
     if (!autoplay || pos === script.length) pause()
     const animate = Math.abs(pos - index) === 1
-    index = pos
+    if (pos !== index) selectEvent(pos)
     invite = false
     render(animate)
   }
@@ -217,7 +223,6 @@
     comparison = evidence(prefix, globalThis.QUEUE_TRACES)
     checks = invariants(prefix)
     const event = events[index]
-    if (row.command[0] === 'S') $('stale-job').value = row.command.slice(1)
     const counts = window.DiamondbackFloor.render(row, target, animate)
     $('tick').textContent = pad(row.tick)
     $('score').replaceChildren(...Object.entries(phaseNames).map(([phase, title]) => {

@@ -34,7 +34,7 @@ Expand any check to see its rule. The five checks examine every browser snapshot
 
 - **Native trace matched** means all fields of every row through this event match the corresponding prefix of a [recorded Rattle run](../web/traces.js). Open the label to see which runs agree.
 - **Free play · No native comparison** means this sequence falls outside the recordings. **Native trace unavailable** means the browser has no corresponding recording loaded.
-- **Native trace mismatch** pauses playback and shows the first divergent event. Open the label to inspect the browser and native rows.
+- **Native trace mismatch** pauses playback and shows the first divergent event. If you branch into free play after that event, the warning stays visible. Rewind past the event to clear it. Open the label to inspect the browser and native rows.
 
 The [native contracts](core.md#what-the-contracts-cover) cover individual job transitions. The browser checks observe one bounded history. No proof runs in the browser. The [simulator](simulator.md) models sequential commands and worker crashes while a single in-memory queue remains available. A worker can perform an external write and crash before acknowledging it. Protect external effects with durable deduplication or idempotency.
 
