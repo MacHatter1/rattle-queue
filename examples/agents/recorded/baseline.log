@@ -1,0 +1,19 @@
+test_above (__main__.Shipping.test_above) ... ok
+test_below (__main__.Shipping.test_below) ... ok
+test_empty (__main__.Shipping.test_empty) ... ok
+test_large (__main__.Shipping.test_large) ... ok
+test_threshold (__main__.Shipping.test_threshold) ... FAIL
+
+======================================================================
+FAIL: test_threshold (__main__.Shipping.test_threshold)
+----------------------------------------------------------------------
+Traceback (most recent call last):
+  File "fixture/test_shipping.py", line 13, in test_threshold
+    self.assertIs(free_shipping(5000), True)
+    ~~~~~~~~~~~~~^^^^^^^^^^^^^^^^^^^^^^^^^^^
+AssertionError: False is not True
+
+----------------------------------------------------------------------
+Ran 5 tests in 0.000s
+
+FAILED (failures=1)

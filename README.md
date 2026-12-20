@@ -4,9 +4,21 @@
 
 Diamondback is a native [Rattle](https://github.com/anthropics/rattle) library for small, in-memory work queues. Each delivery has its own receipt. Workers can fail, leases can expire and late acknowledgements can arrive. A stale receipt cannot complete a later attempt.
 
-**[Try to break it ↗](https://machatter1.github.io/rattle-queue/)** &nbsp;·&nbsp; [Replay the stale receipt](https://machatter1.github.io/rattle-queue/#crash/9) &nbsp;·&nbsp; [Exhaust the retries](https://machatter1.github.io/rattle-queue/#retry/10) &nbsp;·&nbsp; [Import the queue](#import-diamondback)
+**[Try to break it ↗](https://machatter1.github.io/rattle-queue/)** &nbsp;·&nbsp; **[Two AI agents, one fix ↗](https://machatter1.github.io/rattle-queue/examples/agents/replay.html)** &nbsp;·&nbsp; [Exhaust the retries](https://machatter1.github.io/rattle-queue/#retry/10) &nbsp;·&nbsp; [Import the queue](#import-diamondback)
 
 [![Two workers sort parcels. The first crashes, its lease expires and a stale acknowledgement is blocked while the second holds a new lease.](docs/demo.gif)](https://machatter1.github.io/rattle-queue/)
+
+## Two AI agents. One fix.
+
+A checkout charged shipping on orders of exactly $50. Two independent workers running Llama 3.2 3B made the same one-character fix. **Both passed all five tests. Only one could close the ticket.**
+
+[![Agent A’s late result is rejected while Agent B holds the lease for checkout bug 101](docs/agents.png)](https://machatter1.github.io/rattle-queue/examples/agents/replay.html)
+
+[**Play the interactive handoff ↗**](https://machatter1.github.io/rattle-queue/examples/agents/replay.html) · [Run it locally](examples/agents/README.md) · [Inspect the native decisions](examples/agents/recorded/result.json)
+
+We suspended A before it could report success. At tick 3 its lease expired and B took over. When A resumed, Diamondback rejected its old receipt and accepted B’s. Select **Earlier · tick 2** in the replay to see A finish before the deadline and prevent reassignment.
+
+The browser replays recorded queue decisions. The [local example](examples/agents/README.md) runs two worker processes with saved model replies or fresh local inference. The coordinator saves one accepted patch. It does not commit or deploy code.
 
 ## Break it in the browser
 

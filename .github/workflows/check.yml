@@ -43,6 +43,9 @@ jobs:
         run: |
           python3 -B scripts/portable.py
           python3 -B tests/portable.py --all-ids --check web/traces.js
+          python3 -B examples/agents/portable.py
+          python3 -B examples/agents/test_handoff.py
+          python3 -B examples/agents/replay.py --check
       - run: npm test
       - run: npm ci --ignore-scripts
       - run: npx playwright install --with-deps chromium firefox webkit
@@ -90,8 +93,9 @@ jobs:
           cache: 'false'
       - name: Check the contracts, exercise the API and compare native results
         run: |
-          bazel --batch build --jobs=3 --disk_cache="$RUNNER_TEMP/local-rattle-cache" //:rattle_queue //simulator:diamondback //tests:failure_tests
+          bazel --batch build --jobs=3 --disk_cache="$RUNNER_TEMP/local-rattle-cache" //:rattle_queue //simulator:diamondback //tests:failure_tests //examples/agents:agent_gate
           bazel-bin/tests/failure_tests
+          AGENT_GATE=bazel-bin/examples/agents/agent_gate python3 -B examples/agents/test_handoff.py
           python3 -B tests/replay.py bazel-bin/simulator/diamondback --all-ids --check web/traces.js
           node scripts/crosscheck.cjs
       - name: Import from an external Bazel module

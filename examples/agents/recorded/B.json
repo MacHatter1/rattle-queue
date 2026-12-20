@@ -1,0 +1,11 @@
+{
+  "model": "Llama-3.2-3B-Instruct-4bit",
+  "revision": "7f0dc925e0d0afb0322d96f9255cfddf2ba5636e",
+  "mode": "live",
+  "turns": [
+    {
+      "prompt": "Fix one off-by-one error in the following Python function. The function returns True for every subtotal at or above 5000 cents. Examples: 4999 -> False, 5000 -> True, 5001 -> True.\ndef free_shipping(subtotal_cents):\n    \"\"\"Orders of $50 or more qualify for free shipping.\"\"\"\n    return subtotal_cents > 5000\n\nReply with ONE return statement only. Use a single integer comparison. ",
+      "response": "```python\ndef free_shipping(subtotal_cents):\n    \"\"\"Orders of $50 or more qualify for free shipping.\"\"\"\n    return subtotal_cents >= 5000\n```"
+    }
+  ]
+}

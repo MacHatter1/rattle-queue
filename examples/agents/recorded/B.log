@@ -1,0 +1,10 @@
+test_above (__main__.Shipping.test_above) ... ok
+test_below (__main__.Shipping.test_below) ... ok
+test_empty (__main__.Shipping.test_empty) ... ok
+test_large (__main__.Shipping.test_large) ... ok
+test_threshold (__main__.Shipping.test_threshold) ... ok
+
+----------------------------------------------------------------------
+Ran 5 tests in 0.000s
+
+OK

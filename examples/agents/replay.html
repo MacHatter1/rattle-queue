@@ -1,0 +1,221 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Two agents, one fix · Diamondback</title>
+<style>
+*{box-sizing:border-box}
+:root{--ink:#17222e;--sub:#52606e;--line:#d9ddd9;--gold:#ffcd65;--mint:#77e8c9;--lilac:#bdb1ff;--mono:ui-monospace,'SFMono-Regular',Consolas,monospace}
+body{background:#f6f5ef;color:var(--ink);font:16px/1.45 system-ui,sans-serif;margin:0}
+main{max-width:1130px;width:92%;margin:auto;padding-bottom:40px}
+header,nav,.row,.status,footer,.modes{display:flex;align-items:center;gap:12px}
+header{padding:22px 0;border-bottom:1px solid var(--line)}
+header strong{letter-spacing:-.6px;font-size:20px}
+header span,footer{font-size:13px;color:var(--sub)}
+a{color:inherit;text-underline-offset:3px}
+header a{margin-left:auto;font-size:14px}
+h1,h2,h3,p,pre{margin:0}
+h1{font-size:clamp(32px,4.4vw,58px);letter-spacing:-.061em;line-height:1.09}
+.intro{padding:30px 0 24px;display:flex;align-items:end;justify-content:space-between;gap:18px;flex-wrap:wrap}
+.intro p{margin-top:9px;color:var(--sub)}
+button,summary{font:inherit;font-size:14px;font-weight:630;cursor:pointer}
+button{border:1px solid #cdd2d4;border-radius:9px;color:inherit;background:#fffefa;min-height:42px;padding:9px 16px}
+button:hover:not(:disabled){filter:brightness(.94)}
+button:focus-visible,summary:focus-visible,a:focus-visible{outline:3px solid #1673cf;outline-offset:3px}
+button:disabled{opacity:.4;cursor:default}
+.modes{gap:3px;border:1px solid #ced3cd;background:#eaeae4;padding:4px;border-radius:12px}
+.modes button{padding:6px 12px;border:0;background:none;min-height:35px;font-size:13px}
+.modes button[aria-pressed=true]{background:#fffefa;box-shadow:0 1px 4px #16213126}
+.terminal{background:#13202e;color:#fafcfd;border-radius:18px;overflow:hidden;box-shadow:0 9px 16px -13px #13202e99}
+.status,.label,.badge,.id{font:600 12px/1.45 var(--mono);letter-spacing:.045em}
+.status{justify-content:space-between;padding:15px 24px;color:#c5d2df;border-bottom:1px solid #344250}
+.status b{color:var(--gold)}
+.board{padding:24px 5% 22px;display:grid;grid-template-columns:23% 1fr minmax(194px,27%) 1fr 23%;align-items:center;text-align:center;background:radial-gradient(#95a6bb20 .95px,transparent 1px) 0 0/15px 15px}
+.bot{color:var(--mint)}
+#B{color:var(--lilac)}
+.bot svg{width:126px;max-width:100%;display:block;margin:auto;filter:drop-shadow(0 5px 0 #091420)}
+.bot b{font-size:20px;letter-spacing:-.035em}
+.bot small{display:block;color:#d7e0e9;font:13px/1.6 var(--mono)}
+.bot[data-state=idle] svg,.bot[data-state=paused] svg{filter:grayscale(1);opacity:.62}
+.bot[data-state=paused] .eyes,.bot:not([data-state=paused]) .sleep{display:none}
+.wire{border-top:2px dashed #586878;position:relative;margin-top:-40px}
+.wire.on{color:var(--mint);border-color:currentColor}
+#wireB.on{color:var(--lilac)}
+.wire.on:after{content:"";position:absolute;width:9px;height:9px;background:currentColor;top:-5px;left:0;box-shadow:0 0 13px currentColor;animation:travel 1.7s linear infinite}
+#wireB:after{animation-direction:reverse}
+.wire.block{border-color:#ff887a}
+.wire.block:before{content:"×";position:absolute;left:50%;top:-17px;transform:translateX(-50%);color:#381818;font:bold 26px/32px system-ui;background:#ff887a;width:32px;border-radius:50%}
+@keyframes travel{to{left:97%}}
+.ticket{background:var(--gold);color:#17222e;box-shadow:0 6px 0 #a76d1a;border-radius:12px;padding:14px 10px 16px;position:relative}
+.ticket.done{background:var(--mint);box-shadow:0 6px 0 #288474}
+.ticket h2{font-size:clamp(19px,2vw,26px);letter-spacing:-1px;margin:4px 0 7px}
+.ticket .id{border-top:1px dashed #65512288;padding-top:9px}
+.story{padding:18px 26px 21px;border-top:1px solid #344250;background:#1b2b3b;display:flex;gap:16px;align-items:center}
+.story h2{font-size:21px;letter-spacing:-.6px;margin-bottom:2px}
+.story p{font-size:15px;color:#d6dfe7}
+.badge{color:var(--gold);min-width:54px}
+nav{background:#fffefa;color:var(--ink);padding:14px 18px;gap:8px}
+#play{background:var(--ink);color:white;border-color:var(--ink);min-width:98px}
+#next{background:var(--gold);border-color:#dea638;min-width:160px}
+#steps{flex:1;display:flex;gap:4px;align-items:center;margin:0 14px}
+#steps button{flex:1;border:0;background:transparent;padding:0;min-width:8px;border-radius:4px}
+#steps button:before{content:"";display:block;background:#dce0e2;height:7px;border-radius:2px}
+#steps button.past:before{background:#627489}
+#steps button[aria-current=step]:before{background:#bb7100;height:12px}
+.grid{display:grid;grid-template-columns:1fr 1fr;gap:16px;margin:18px 0}
+article,details{background:#fffefa;border:1px solid var(--line);border-radius:14px;padding:20px;min-width:0}
+.row{justify-content:space-between;flex-wrap:wrap;gap:7px}
+article h3{letter-spacing:-.5px;font-size:18px}
+.label{color:var(--sub)}
+pre{font:14px/1.65 var(--mono);white-space:pre-wrap;overflow-wrap:anywhere}
+.diff{margin:12px 0 8px}
+.diff span{display:block;padding:3px 8px}
+.minus{background:#ffebe6;color:#9d2c17}
+.plus{background:#dbf5e9;color:#145a45}
+article p,details p{color:var(--sub);font-size:14px}
+table{border-collapse:collapse;width:100%;font-size:14px;margin:9px 0}
+td,th{padding:6px 3px;border-bottom:1px solid #e6e8e4;text-align:left}
+th{font-size:12px;color:var(--sub)}
+td:last-child,th:last-child{text-align:right}
+td:last-child{font-weight:650}
+.reject{color:#ad301c}.ok{color:#126650}
+details pre{margin-top:12px;font-size:12px}
+details p{margin-top:8px}
+footer{justify-content:space-between;flex-wrap:wrap;margin-top:15px}
+@media(max-width:750px){
+header{padding:12px 0}header span{display:none}
+.intro{padding:20px 0 16px;gap:12px}
+.intro p{font-size:14px}
+.grid{grid-template-columns:1fr}
+.board{grid-template-columns:26% 1fr 36% 1fr 26%;padding:20px 6px}
+.bot svg{width:95px}.bot b{font-size:16px}.bot small,.id,.ticket .label,.status{font-size:10px}
+.status{padding:12px;gap:5px}
+.ticket{padding:10px 3px}.ticket h2{font-size:16px;line-height:1.15}
+.story{align-items:start;gap:7px;padding:14px;min-height:140px}.story p{font-size:14px}.story h2{font-size:18px}.badge{min-width:30px;font-size:11px}
+nav{flex-wrap:wrap;padding:4px 12px 12px;gap:6px}
+nav button{font-size:13px;padding:7px 9px}
+#steps{order:-1;flex-basis:100%;margin:0}
+#steps button{min-height:30px}
+#next{flex:1;min-width:0}#play{min-width:75px}
+article,details{padding:14px}pre{font-size:12px}td{font-size:13px}
+.wire.block:before{width:21px;font:700 19px/21px system-ui;top:-12px}
+}
+@media(prefers-reduced-motion:reduce){.wire.on:after{animation:none;left:50%}}
+</style>
+</head>
+<body>
+<main>
+<header><svg width="33" height="33" viewBox="0 0 36 36" aria-hidden="true"><rect width="36" height="36" rx="9" fill="#ffcd65"/><path d="M9 26h17a4 4 0 0 0 0-8H11a4 4 0 0 1 0-8h9" fill="none" stroke="#17222e" stroke-width="4" stroke-linecap="round"/><path d="M17 10l7-6 7 6-7 6Z" fill="#17222e"/><circle cx="25" cy="9" r="1.3" fill="white"/></svg><strong>Diamondback</strong><span>/ Coding agents</span><a href="https://github.com/MacHatter1/rattle-queue">Queue source ↗</a></header>
+<section class="intro">
+<div><h1>Two agents. One fix.</h1><p>Both patches pass all five tests. Whose completion should count?</p></div>
+<div class="modes" role="group" aria-label="When Agent A returns">
+<button id="late" aria-pressed="true">At expiry · tick 3</button>
+<button id="early" aria-pressed="false">Earlier · tick 2</button></div>
+</section>
+<section class="terminal" aria-label="Ticket handoff">
+<div class="status"><span id="origin">NATIVE REPLAY</span><span id="time"></span><b id="lease"></b></div>
+<div class="board">
+<div id="A" class="bot"></div><div id="wireA" class="wire"></div>
+<div id="ticket" class="ticket"><div class="label">BUG #101</div><h2>Free shipping</h2><div id="owner" class="id"></div></div>
+<div id="wireB" class="wire"></div><div id="B" class="bot"></div>
+</div>
+<div class="story" aria-live="polite"><div class="badge" id="count"></div><div><h2 id="title"></h2><p id="story"></p></div></div>
+<nav aria-label="Playback"><button id="play">▶ Play</button><button id="back" aria-label="Previous step">←</button><div id="steps"></div><button id="reset" aria-label="Restart">↺</button><button id="next"></button></nav>
+</section>
+<div class="grid">
+<article><div class="row"><h3>Checkout fix</h3><div class="label">shipping.py</div></div><pre class="diff"><span class="minus" id="before"></span><span class="plus" id="after"></span></pre><p>At exactly $50, free shipping changes from false to true. Both workers produced this identical patch.</p></article>
+<article><div class="row"><h3>Receipt check</h3><div class="label" id="phase"></div></div>
+<table><thead><tr><th>Agent</th><th>Attempt</th><th>Expires</th><th>Decision</th></tr></thead><tbody id="rows"></tbody></table><p id="why"></p></article>
+</div>
+<details><summary>Inspect the native queue events</summary>
+<p id="about"></p><pre id="raw"></pre></details>
+<footer><span>Diamondback · In-memory Rattle queue · Recorded locally</span><a href="https://machatter1.github.io/rattle-queue/#crash/8">Try the queue controls ↗</a></footer>
+</main>
+<script id="run" type="application/json">{"mode":"live","model":"Llama-3.2-3B-Instruct-4bit","revision":"7f0dc925e0d0afb0322d96f9255cfddf2ba5636e","baseline":"test_threshold","events":["claim:1","tick","tick","tick","claim:2","ack:101:1:1:3","ack:101:2:2:6"],"states":[{"tick":0,"accepted":true,"phase":"leased","job":101,"worker":1,"attempt":1,"deadline":3},{"tick":1,"accepted":true,"phase":"leased","job":101,"worker":1,"attempt":1,"deadline":3},{"tick":2,"accepted":true,"phase":"leased","job":101,"worker":1,"attempt":1,"deadline":3},{"tick":3,"accepted":true,"phase":"ready","job":101,"worker":0,"attempt":1,"deadline":0},{"tick":3,"accepted":true,"phase":"leased","job":101,"worker":2,"attempt":2,"deadline":6},{"tick":3,"accepted":false,"phase":"leased","job":101,"worker":2,"attempt":2,"deadline":6},{"tick":3,"accepted":true,"phase":"done","job":101,"worker":0,"attempt":2,"deadline":0}],"results":[{"worker":"A","receipt":"101:1:1:3","tests":5,"patch":"--- a/shipping.py\n+++ b/shipping.py\n@@ -1,3 +1,3 @@\n def free_shipping(subtotal_cents):\n     \"\"\"Orders of $50 or more qualify for free shipping.\"\"\"\n-    return subtotal_cents > 5000\n+    return subtotal_cents >= 5000\n","sha256":"7366978f60a136d40aecaac498894567ed8e716762e8116f49b1bfba80c04288","accepted":false},{"worker":"B","receipt":"101:2:2:6","tests":5,"patch":"--- a/shipping.py\n+++ b/shipping.py\n@@ -1,3 +1,3 @@\n def free_shipping(subtotal_cents):\n     \"\"\"Orders of $50 or more qualify for free shipping.\"\"\"\n-    return subtotal_cents > 5000\n+    return subtotal_cents >= 5000\n","sha256":"7366978f60a136d40aecaac498894567ed8e716762e8116f49b1bfba80c04288","accepted":true}],"early":[{"tick":0,"accepted":true,"phase":"leased","job":101,"worker":1,"attempt":1,"deadline":3},{"tick":1,"accepted":true,"phase":"leased","job":101,"worker":1,"attempt":1,"deadline":3},{"tick":2,"accepted":true,"phase":"leased","job":101,"worker":1,"attempt":1,"deadline":3},{"tick":2,"accepted":true,"phase":"done","job":101,"worker":0,"attempt":1,"deadline":0},{"tick":2,"accepted":false,"phase":"done","job":101,"worker":0,"attempt":1,"deadline":0}]}</script>
+<script>
+const $=id=>document.getElementById(id), data=JSON.parse($('run').textContent)
+const shared=[
+ [0,'A takes ticket #101','An order of exactly $50 still gets charged shipping. A claims the bug and prepares a passing fix.','Pause Agent A'],
+ [0,'A stops responding','The coordinator suspends A before it can report success. The lease is still valid.','Advance a tick'],
+ [1,'The ticket stays with A','Only one tick has elapsed. A missing response alone does not release a job.','Advance a tick'],
+ [2,'One tick left','A can still finish the ticket. Its receipt is valid strictly before tick 3.','Expire lease']
+]
+const late=shared.concat([
+ [3,'The lease expires','The queue releases ticket #101. A’s receipt has expired even though its patch passed the tests.','Assign to B'],
+ [4,'B gets a new receipt','B works in a separate directory and passes the same five tests. A is still suspended.','Reconnect A'],
+ [5,'A reports success. Rejected.','A sends its original receipt. Diamondback rejects attempt 1 and leaves B’s lease untouched. No patch has been published.','Submit B’s fix'],
+ [6,'B closes the ticket','The coordinator writes B’s patch to accepted.patch. A’s identical fix never reached the output.','Replay']
+])
+const early=shared.slice(0,3).concat([
+ [2,'A has time to finish','This alternative uses the same receipt one tick before its deadline.','Reconnect A'],
+ [3,'A reports success. Accepted.','At tick 2 the receipt is still valid. Diamondback marks the ticket done on the first attempt.','Try claiming as B'],
+ [4,'B has nothing to claim','The completed ticket stays closed. The queue rejects B’s claim.','Replay']
+])
+let alt=false,i=0,timer=null
+function bot(id){
+ $(id).innerHTML='<svg viewBox="0 0 142 108" aria-hidden="true"><g stroke="currentColor" stroke-width="5" stroke-linejoin="round"><path d="M71 25V12" /><circle cx="71" cy="10" r="5" fill="#14212d"/><rect x="8" y="48" width="126" height="26" rx="7" fill="#162533"/><rect x="19" y="24" width="104" height="74" rx="19" fill="currentColor"/><rect x="26" y="34" width="90" height="52" rx="15" fill="#101f2e"/></g><g class="eyes" fill="currentColor"><rect x="46" y="49" width="11" height="21" rx="5"/><rect x="85" y="49" width="11" height="21" rx="5"/></g><path class="sleep" stroke="#ff917e" stroke-width="5" d="M44 60h16m22 0h16"/><path stroke="#152231" stroke-width="3" d="M89 92h14M82 92h4"/></svg><b>Agent '+id+'</b><small></small>'
+}
+bot('A');bot('B')
+for(const [id,sign] of [['before','-'],['after','+']]){
+ $(id).textContent=data.results[0].patch.split('\n').find(l=>l.startsWith(sign+'    ')).replace('    ',' ')
+}
+const sequence=()=>alt?early:late
+function draw(){
+ const list=sequence(), [n,title,body,button]=list[i]
+ const states=alt?data.early:data.states, state=states[n],end=i===list.length-1
+ const events=alt?['claim:1','tick','tick','ack:'+data.results[0].receipt,'claim:2']:data.events
+ document.querySelector('.intro p').textContent=alt?'What if A reports success just before the lease expires?':'Both patches pass all five tests. Whose completion should count?'
+ $('title').textContent=title;$('story').textContent=body
+ $('count').textContent=(i+1)+'/'+list.length
+ $('time').textContent='TICK '+state.tick
+ $('origin').textContent=alt?'NATIVE COMPARISON':'RECORDED RUN'
+ $('owner').textContent=state.phase==='done'?'Completed':state.worker?'Owner · '+(state.worker===1?'A':'B'):'Ready to claim'
+ $('ticket').classList.toggle('done',state.phase==='done')
+ $('lease').textContent=state.worker?'EXPIRES AT '+state.deadline:state.phase.toUpperCase()
+ $('phase').textContent=state.phase.toUpperCase()
+ $('next').textContent=button
+ $('play').textContent=timer?'Ⅱ Pause':'▶ Play'
+ $('back').disabled=i===0
+ $('late').setAttribute('aria-pressed',!alt);$('early').setAttribute('aria-pressed',alt)
+ const rowA=alt&&i>=4?'Accepted':!alt&&i>=6?'Rejected':i>=4?'Expired':i?'Paused':'5/5 passed'
+ const rowB=alt?(end?'No job':'Idle'):i<5?'Idle':end?'Accepted':'5/5 passed'
+ $('rows').replaceChildren()
+ for(const [index,id,status] of [[0,'A',rowA],[1,'B',rowB]]){
+   $(id).dataset.state=status.toLowerCase()
+   $(id).querySelector('small').textContent=status
+   $('wire'+id).className='wire'+(state.worker===index+1?' on':status==='Rejected'?' block':'')
+   const tr=document.createElement('tr'),[, ,attempt,deadline]=data.results[index].receipt.split(':')
+   const has=index===0||(!alt&&i>=5)
+   for(const value of [id,has?'#'+attempt:'—',has?'Tick '+deadline:'—',status]){
+     const td=document.createElement('td');td.textContent=value;tr.append(td)
+   }
+   tr.lastChild.className=status==='Rejected'?'reject':status==='Accepted'?'ok':''
+   $('rows').append(tr)
+ }
+ $('why').textContent=alt?'A can finish through tick 2. Its deadline is tick 3.':i===7?'B closed attempt 2 before tick 6. Both receipts are now spent.':i===6?'A’s deadline was 3. Only B holds attempt 2.':'A receipt identifies the job, worker, attempt and deadline.'
+ $('about').textContent=alt?'A separate native queue run with A returning earlier. No second model run was needed.':'Two independent Llama 3.2 3B workers, one local model. The coordinator paused A with SIGSTOP and resumed it with SIGCONT. The browser replays captured results.'
+ $('raw').textContent=states.slice(0,n+1).map((s,k)=>events[k]+'  '+(s.accepted?'OK':'REJECTED')+'  '+JSON.stringify(s)).join('\n')
+ const parent=$('steps')
+ if(parent.children.length!==list.length){
+   parent.replaceChildren()
+   list.forEach((step,k)=>{const b=document.createElement('button');b.title=step[1];b.setAttribute('aria-label',step[1]);b.onclick=()=>jump(k);parent.append(b)})
+ }
+ Array.from(parent.children).forEach((b,k)=>{b.classList.toggle('past',k<i);b.setAttribute('aria-current',k===i?'step':'false')})
+}
+function stop(){clearInterval(timer);timer=null}
+function jump(k){stop();i=k;draw()}
+$('next').onclick=()=>jump((i+1)%sequence().length)
+$('back').onclick=()=>jump(Math.max(0,i-1))
+$('reset').onclick=()=>jump(0)
+$('late').onclick=()=>{alt=false;jump(0)}
+$('early').onclick=()=>{alt=true;jump(3)}
+$('play').onclick=()=>{
+ if(timer){stop();draw();return}
+ if(i===sequence().length-1)i=0
+ timer=setInterval(()=>{i++;if(i===sequence().length-1)stop();draw()},2750)
+ draw()
+}
+draw()
+</script>
+</body></html>

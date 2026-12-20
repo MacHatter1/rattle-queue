@@ -1,0 +1,34 @@
+//! One bug ticket. Replay an event prefix to reconstruct the authoritative queue.
+//! Acknowledgements always carry the submitted receipt, never a fresh lookup.
+#![dialect(Rust)]
+
+use rattle_queue::{Lease, Queue};
+
+fn main() {
+    let mut queue = Queue::with_limits(3, 2).unwrap();
+    assert!(queue.enqueue(101));
+    for command in std::env::args().skip(1) {
+        let fields: Vec<_> = command.split(':').collect();
+        let before = queue.job(101).unwrap();
+        let accepted = match fields.as_slice() {
+            ["claim", worker] => queue.claim(worker.parse().unwrap()).is_some(),
+            ["tick"] => queue.step(),
+            ["ack", id, worker, attempt, deadline] => queue.ack(Lease {
+                id: id.parse().unwrap(),
+                worker: worker.parse().unwrap(),
+                attempt: attempt.parse().unwrap(),
+                deadline: deadline.parse().unwrap(),
+            }),
+            _ => panic!("unknown gate event"),
+        };
+        let job = queue.job(101).unwrap();
+        assert!(queue.valid());
+        if !accepted {
+            assert_eq!(before, job);
+        }
+        println!(
+            "{{\"tick\":{},\"accepted\":{},\"phase\":\"{}\",\"job\":{},\"worker\":{},\"attempt\":{},\"deadline\":{}}}",
+            queue.tick(), accepted, job.phase.as_str(), job.id, job.worker, job.attempt, job.deadline
+        );
+    }
+}

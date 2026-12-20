@@ -1,0 +1,5 @@
+{"tick":0,"accepted":true,"phase":"leased","job":101,"worker":1,"attempt":1,"deadline":3}
+{"tick":1,"accepted":true,"phase":"leased","job":101,"worker":1,"attempt":1,"deadline":3}
+{"tick":2,"accepted":true,"phase":"leased","job":101,"worker":1,"attempt":1,"deadline":3}
+{"tick":2,"accepted":true,"phase":"done","job":101,"worker":0,"attempt":1,"deadline":0}
+{"tick":2,"accepted":false,"phase":"done","job":101,"worker":0,"attempt":1,"deadline":0}

@@ -265,3 +265,24 @@ test('touch controls, compact sorter, accessible modal and responsive resizing',
     assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth), 'overflow at width ' + width)
   }
 })
+
+test('the AI example links from the queue and compares both return times', async () => {
+  const page = await browser.newPage({ offline: true, viewport: { width: 390, height: 844 } })
+  try {
+    await page.goto(url)
+    await page.getByRole('link', { name: /Two AI agents/ }).click()
+    await page.locator('#steps button').nth(6).click()
+    assert.equal(await page.innerText('#A small'), 'Rejected')
+    assert.match(await page.innerText('#owner'), /Owner · B/)
+    await page.click('#next')
+    assert.equal(await page.innerText('#B small'), 'Accepted')
+    await page.click('#early')
+    await page.click('#next')
+    assert.equal(await page.innerText('#A small'), 'Accepted')
+    await page.click('#next')
+    assert.equal(await page.innerText('#B small'), 'No job')
+    assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth))
+  } finally {
+    await page.close()
+  }
+})
