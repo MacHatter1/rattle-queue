@@ -9,6 +9,26 @@ defaults:
     working-directory: rattle-queue
 
 jobs:
+  compiler:
+    # Hash the compiler binary itself. This job does not compile repository
+    # sources, so it can run on pull requests as well as on main.
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    defaults:
+      run:
+        shell: bash
+        working-directory: .
+    steps:
+      - uses: rattle-tools/setup-rattle@04c1b83591a5d5435658aaa8b92043b7b97a53cb # v1
+        with:
+          version: '0.1.0'
+          sha256: '94dc2f19f27feeee0e90350d67dbfc0f532b18d9d28e5c50a3641145bb983963'
+          cache: 'false'
+          install-bazel: 'false'
+      - name: Check the compiler binary hash
+        run: |
+          echo "f33002fbf311d44a0c1d4df229dbcbed5bdb06e401a992fb12f615fdc35747e0  $RATTLE_HOME/rattle/build/rattle" | sha256sum -c -
+
   portable:
     runs-on: ubuntu-24.04
     timeout-minutes: 20
@@ -91,6 +111,9 @@ jobs:
           version: '0.1.0'
           sha256: '94dc2f19f27feeee0e90350d67dbfc0f532b18d9d28e5c50a3641145bb983963'
           cache: 'false'
+      - name: Check the compiler binary hash
+        run: |
+          echo "f33002fbf311d44a0c1d4df229dbcbed5bdb06e401a992fb12f615fdc35747e0  $RATTLE_HOME/rattle/build/rattle" | sha256sum -c -
       - name: Check the contracts, exercise the API and compare native results
         run: |
           bazel --batch build --jobs=3 --disk_cache="$RUNNER_TEMP/local-rattle-cache" //:rattle_queue //simulator:diamondback //tests:failure_tests //examples/agents:agent_gate
