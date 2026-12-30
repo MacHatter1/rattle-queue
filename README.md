@@ -108,11 +108,11 @@ See the [event vocabulary and packet format](docs/simulator.md). For an exact re
 
 | Evidence | Scope |
 | --- | --- |
-| **Rattle proofs** | Six [per-job functions](src/lib.rt) specify admission state, grant, owner checks, settlement, expiry and retry routing. Rejected transitions preserve the full job. The caller supplies worker availability and time. |
+| **Rattle proofs** | Seven [per-job functions](src/lib.rt) specify admission state, grant, receipt construction, owner checks, settlement, expiry and retry routing. Receipt construction and authorization share the same four-field predicate. Rejected transitions preserve the full job. |
 | **Exhaustive bounded tests** | All 50,625 four-command histories over the simulator’s 15 commands. The 202,500 steps include repeated prefixes. The checks cover accounting, exclusive leases, retries, rejection and terminal jobs. |
 | **Native replay** | Four scenarios with 40 recorded snapshots, 256 additional job packets covering every byte ID in each FIFO position, custom scripts and 25 invalid invocations. |
 | **Sampled comparisons** | 256 seeded histories of 64 events each. All 16,640 snapshots, including initial states, matched the native simulator. 99 histories ended with at least one dead-letter job. |
-| **Portable checks** | Rust replay of the implementation against a separate model, including 74,304 transition checks and 90,000 scheduled operations. These checks omit Rattle proof syntax. |
+| **Portable checks** | Rust replay against a separate model, including 74,304 transition checks, 90,000 randomized operations and three schedules with 255 workers. These checks omit Rattle proof syntax. |
 
 After the native build above, use Python 3.10+ and Node.js 24+ to replay the evidence.
 

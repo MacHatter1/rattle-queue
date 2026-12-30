@@ -92,6 +92,9 @@ fn check_receipts(job: Job, now: u32, limit: u8, failed: Job) -> usize {
             attempt: job.attempt ^ ((errors >> 2) & 1) as u8,
             deadline: job.deadline ^ ((errors >> 3) & 1),
         };
+        if errors == 0 {
+            assert_eq!(job.lease(), (job.phase == Phase::Leased).then_some(receipt));
+        }
         let matches = errors == 0 && job.phase == Phase::Leased && now < job.deadline;
         assert_eq!(queue::authorizes(job, receipt, now), matches);
         checks += 1;
@@ -238,6 +241,11 @@ impl Reference {
         true
     }
 
+    fn expire_next(&mut self) -> bool {
+        let due = self.active().iter().map(|l| l.deadline).min().unwrap_or(0);
+        self.advance(due)
+    }
+
     fn check(&self, q: &Queue) {
         assert!(q.valid());
         assert_eq!(q.tick(), self.now);
@@ -260,9 +268,12 @@ impl Reference {
             assert_eq!(found, expected);
             assert_eq!(q.job(id), Some(expected));
         }
-        let ls = self.active();
-        for w in [0, 1, 2, 3, 4, 5, 255] {
-            assert_eq!(q.lease(w), ls.iter().copied().find(|l| l.worker == w));
+        let mut owners = [None; 256];
+        for lease in self.active() {
+            owners[lease.worker as usize] = Some(lease);
+        }
+        for worker in 0..=u8::MAX {
+            assert_eq!(q.lease(worker), owners[worker as usize]);
         }
     }
 }
@@ -320,6 +331,53 @@ fn boundaries() {
     assert_eq!(q.ready(), (0u32..255).collect::<Vec<_>>());
 }
 
+fn dense_schedules() {
+    // Grow through every size with leases already live. Each new admission
+    // moves all existing rows. Deadlines range from all distinct to all tied.
+    for batch in [1, 16, 255] {
+        let mut q = Queue::with_limits(256, 2).unwrap();
+        let mut m = Reference::new(256, 2);
+        for worker in 1..=u8::MAX {
+            let id = 256 - u32::from(worker);
+            assert_eq!(q.enqueue(id), m.push(id));
+            m.check(&q);
+            assert_eq!(q.claim(worker), m.take(worker));
+            m.check(&q);
+            if worker % batch == 0 {
+                assert_eq!(q.step(), m.advance(m.now + 1));
+                m.check(&q);
+            }
+        }
+        assert_eq!(q.enqueue(0), m.push(0));
+        m.check(&q);
+        assert_eq!(q.claim(255), m.take(255));
+        m.check(&q);
+
+        // Punch holes in each batch. Reuse the failed workers immediately
+        // while their earlier receipts are still within the original TTL.
+        for old in m.active().into_iter().step_by(3) {
+            if old.worker % 2 == 0 {
+                assert_eq!(q.ack(old), m.finish(old, true));
+            } else {
+                assert_eq!(q.fail(old), m.finish(old, false));
+                m.check(&q);
+                assert_eq!(q.claim(old.worker), m.take(old.worker));
+                m.check(&q);
+                assert_eq!(q.ack(old), m.finish(old, true));
+            }
+            m.check(&q);
+        }
+        assert_eq!(q.expire_next(), m.expire_next());
+        m.check(&q);
+        for target in [384, 511] {
+            assert_eq!(q.advance(target), m.advance(target));
+            m.check(&q);
+        }
+        assert_eq!(q.expire_next(), m.expire_next());
+        m.check(&q);
+    }
+}
+
 fn schedules() -> usize {
     // Fixed xorshift seed makes failures replayable without dependencies.
     let mut rng: u64 = 123456789;
@@ -352,10 +410,7 @@ fn schedules() -> usize {
                         }
                     }
                     7 => assert_eq!(q.step(), m.advance(m.now.saturating_add(1))),
-                    8 => {
-                        let due = m.active().iter().map(|l| l.deadline).min().unwrap_or(0);
-                        assert_eq!(q.expire_next(), m.advance(due));
-                    }
+                    8 => assert_eq!(q.expire_next(), m.expire_next()),
                     9 => {
                         let to = m.now.saturating_add(random(10)).saturating_sub(2);
                         assert_eq!(q.advance(to), m.advance(to));
@@ -404,4 +459,6 @@ fn main() {
     boundaries();
     println!("u32 clock, 255 workers, 255 attempts passed");
     println!("{} reference-checked queue steps passed", schedules());
+    dense_schedules();
+    println!("255-worker schedules with batches of 1, 16 and 255 passed");
 }

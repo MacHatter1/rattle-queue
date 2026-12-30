@@ -30,7 +30,7 @@ Use Tab to reach controls, arrow keys on the slider to move one event, and Home 
 
 ## Read the evidence
 
-Expand any check to see its rule. The five checks examine every browser snapshot through the selected event. They cover job accounting, exclusive leases, the attempt limit, stale receipts and dead-letter routing.
+Expand any check to see its rule. The five checks examine every browser snapshot through the selected event. They cover job accounting, command outcomes, FIFO order, exclusive leases, the attempt limit, stale receipts and dead-letter routing.
 
 - **Native trace matched** means all fields of every row through this event match the corresponding prefix of a [recorded Rattle run](../web/traces.js). Open the label to see which runs agree.
 - **Free play · No native comparison** means this sequence falls outside the recordings. **Native trace unavailable** means the browser has no corresponding recording loaded.

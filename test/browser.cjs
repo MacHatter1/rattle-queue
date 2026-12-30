@@ -184,6 +184,32 @@ test('manual failure, recovery, duplicate completion, rewind and shared replay',
   await scan(page)
 })
 
+test('same-tab replay navigation dismisses stale exports and trace details', async t => {
+  const page = await open(t, { hash: '#retry/9' })
+  await click(page, 'Share replay')
+  assert.match(await page.getByLabel('Replay link').inputValue(), /#retry\/9$/)
+  await page.goto(url + '#clean/6')
+  await page.getByText('Event 6 / 6').waitFor()
+  assert.ok(await page.locator('dialog').isHidden())
+  await click(page, 'Share replay')
+  assert.match(await page.getByLabel('Replay link').inputValue(), /#clean\/6$/)
+  assert.equal(await page.locator('dialog pre').textContent(),
+    'bazel-bin/simulator/diamondback --trace ' + scenarios.clean.join(' '))
+  const download = page.waitForEvent('download')
+  await click(page, 'Download JSON')
+  const file = await download
+  assert.equal(file.suggestedFilename(), 'diamondback-clean-6.json')
+  assert.deepEqual(JSON.parse(await readFile(await file.path(), 'utf8')), replay(scenarios.clean))
+  await click(page, 'Close dialog')
+  await click(page, 'Native trace matched')
+  await page.goto(url + '#custom/T/0')
+  await page.getByText('Event 0 / 1').waitFor()
+  assert.ok(await page.locator('dialog').isHidden())
+  await click(page, 'Share replay')
+  assert.match(await page.getByLabel('Replay link').inputValue(), /#custom\/T\/0$/)
+  assert.equal(await page.locator('dialog pre').count(), 0)
+})
+
 test('expiry, failed attempts and retained dead-letter jobs', async t => {
   const page = await open(t)
   await click(page, 'Kill worker')
@@ -266,23 +292,23 @@ test('touch controls, compact sorter, accessible modal and responsive resizing',
   }
 })
 
-test('the AI example links from the queue and compares both return times', async () => {
-  const page = await browser.newPage({ offline: true, viewport: { width: 390, height: 844 } })
-  try {
-    await page.goto(url)
-    await page.getByRole('link', { name: /Two AI agents/ }).click()
-    await page.locator('#steps button').nth(6).click()
-    assert.equal(await page.innerText('#A small'), 'Rejected')
-    assert.match(await page.innerText('#owner'), /Owner · B/)
-    await page.click('#next')
-    assert.equal(await page.innerText('#B small'), 'Accepted')
-    await page.click('#early')
-    await page.click('#next')
-    assert.equal(await page.innerText('#A small'), 'Accepted')
-    await page.click('#next')
-    assert.equal(await page.innerText('#B small'), 'No job')
-    assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth))
-  } finally {
-    await page.close()
-  }
+test('the AI example links from the queue and compares both return times', async t => {
+  const page = await open(t, { width: 320 })
+  await page.getByRole('link', { name: /Two AI agents/ }).click()
+  await page.locator('#steps button').nth(6).click()
+  assert.equal(await page.innerText('#A small'), 'Rejected')
+  assert.match(await page.innerText('#owner'), /Owner · B/)
+  await scan(page)
+  await page.click('#next')
+  assert.equal(await page.innerText('#B small'), 'Accepted')
+  await scan(page)
+  await page.click('#early')
+  await page.click('#next')
+  assert.equal(await page.innerText('#A small'), 'Accepted')
+  await page.click('#next')
+  assert.equal(await page.innerText('#B small'), 'No job')
+  assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth))
+  await page.setViewportSize({ width: 1300, height: 880 })
+  await page.click('#reset')
+  await scan(page)
 })

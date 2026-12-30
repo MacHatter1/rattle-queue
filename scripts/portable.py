@@ -36,7 +36,7 @@ def main():
         def run(*args):
             subprocess.run(args, cwd=work, check=True)
 
-        for filename, counts in (("lib", (0, 6, 12)), ("queue", (1, 0, 0))):
+        for filename, counts in (("lib", (0, 7, 13)), ("queue", (1, 0, 0))):
             text = (ROOT / f"src/{filename}.rt").read_text(encoding="utf-8")
             (work / f"{filename}.rs").write_text(portable(text, counts), encoding="utf-8")
         run(*RUSTC, "--crate-type=lib", "--crate-name=rattle_queue", "lib.rs")

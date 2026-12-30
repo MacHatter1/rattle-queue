@@ -70,6 +70,8 @@
   }
 
   function start(name, pos = name === 'crash' ? 2 : 0, list = scenarios[name]) {
+    // Fragment navigation can replace the replay while its dialog is open.
+    if ($('modal').open) $('modal').close()
     pause()
     original = name === 'custom' ? 'crash' : name
     scenario = name

@@ -129,16 +129,48 @@
     return names.length ? { kind: 'matched', names, count: rows.length } : { kind: 'unavailable' }
   }
 
+  // Derive the expected command outcome and dispatch order from the prior
+  // snapshot alone. A membership check would miss a retry cutting the line.
+  function accounting(row, prev) {
+    if (!prev) return same(row, initial())
+    if (!validCommand(row.command)) return false
+    const op = row.command[0]
+    const worker = Number(row.command.slice(1))
+    const online = prev.online[worker - 1]
+    const active = prev.jobs.filter(job => job.phase === 'leased')
+    const busy = active.some(job => job.worker === worker)
+    const allowed = {
+      C: online && !busy && prev.ready.length > 0 && prev.tick <= 0xffffffff - 3,
+      A: online && busy, F: online && busy,
+      K: online, R: !online,
+      T: prev.tick < 0xffffffff, E: active.length > 0, S: false
+    }
+    if (row.accepted !== allowed[op]) return false
+    if (!row.accepted) return true // The ACK check verifies preservation on rejection.
+
+    const tick = op === 'E' ? Math.min(...active.map(job => job.deadline))
+      : op === 'T' ? prev.tick + 1 : prev.tick
+    const workers = [...prev.online]
+    if (op === 'K' || op === 'R') workers[worker - 1] = op === 'R'
+    if (row.tick !== tick || !same(row.online, workers)) return false
+
+    const ready = prev.ready.slice(op === 'C' ? 1 : 0)
+    // Active jobs retain the job table's ascending ID order on a tie.
+    for (const job of active) {
+      const failed = op === 'F' && job.worker === worker
+      if ((failed || job.deadline <= tick) && job.attempt < 3) ready.push(job.id)
+    }
+    return same(row.ready, ready) && same(row.jobs.map(job => job.id), ids) &&
+      row.jobs.every(job => ['ready', 'leased', 'dead', 'done'].includes(job.phase) &&
+        (job.phase === 'ready') === ready.includes(job.id))
+  }
+
   // Each predicate examines the saved history. Passing these runtime checks
   // says nothing about unobserved inputs or external effects of a job.
   function invariants(rows) {
     if (!Array.isArray(rows) || !rows.length) throw new TypeError('Expected at least the initial snapshot')
     const tests = [
-      ['accounting', 'Job accounting', 'Each of the three IDs appears once. Exactly the ready jobs appear in the FIFO, with no duplicates.', row => {
-        const ready = row.jobs.filter(job => job.phase === 'ready').map(job => job.id)
-        return same(row.jobs.map(j => j.id), ids) && same(ready, [...row.ready].sort((a, b) => a - b)) &&
-          row.jobs.every(j => ['ready', 'leased', 'dead', 'done'].includes(j.phase))
-      }],
+      ['accounting', 'Job accounting', 'Each job appears once. Command outcomes agree with the clock, worker availability and FIFO order. Retries join the tail.', accounting],
       ['leases', 'Exclusive leases', 'No worker owns two jobs. A lease keeps its worker, attempt and deadline until release, even if the worker stops.', (row, prev) => {
         const active = new Set()
         return row.jobs.every(job => {

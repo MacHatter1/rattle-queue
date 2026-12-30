@@ -43,6 +43,40 @@ test('each invariant has a negative control', () => {
   }
 })
 
+test('the FIFO keeps waiting jobs ahead of retries and orders simultaneous expirations by ID', () => {
+  for (const [commands, order] of [
+    [[], [101, 102, 103]],
+    [['C2', 'F2'], [102, 103, 101]],
+    [['C1', 'C2', 'E'], [103, 101, 102]],
+    [['C2', 'C1', 'T', 'T', 'T'], [103, 101, 102]],
+    [['C1', 'T', 'C2', 'E'], [103, 101]]
+  ]) {
+    const rows = replay(commands)
+    assert.deepEqual(rows.at(-1).ready, order)
+    assert.ok(invariants(rows).every(check => check.ok))
+    rows.at(-1).ready.reverse()
+    assert.equal(invariants(rows).find(check => check.id === 'accounting').index, commands.length)
+  }
+})
+
+test('accounting checks command outcomes and rejects successful no-ops', () => {
+  for (const words of ['C1', 'C1 F1', 'C1 E', 'T', 'K2', 'K1 R1']) {
+    const rows = replay(words.split(' '))
+    const command = rows.at(-1).command
+    rows[rows.length - 1] = { ...rows.at(-2), command, accepted: true }
+    assert.equal(invariants(rows).find(check => check.id === 'accounting').index, rows.length - 1, words)
+  }
+  for (const words of ['E', 'R2', 'F1', 'A2', 'C1 C1', 'K2 C2', 'C1 K1 F1', 'C1 C2 A1 A2 C1 A1 C2']) {
+    const rows = replay(words.split(' '))
+    assert.equal(rows.at(-1).accepted, false)
+    rows.at(-1).accepted = true
+    assert.equal(invariants(rows).find(check => check.id === 'accounting').index, rows.length - 1, words)
+  }
+  const rejectedTick = replay(['T'])
+  rejectedTick[1] = { ...rejectedTick[0], command: 'T', accepted: false }
+  assert.equal(invariants(rejectedTick).find(check => check.id === 'accounting').index, 1)
+})
+
 test('a live lease keeps its worker, attempt and deadline until release', () => {
   for (const [field, value] of [['worker', 2], ['attempt', 2], ['deadline', 4]]) {
     const rows = replay(['C1', 'T', 'A1'])

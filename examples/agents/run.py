@@ -41,7 +41,8 @@ class Gate:
 
     def claim(self, worker):
         s = self.apply(f"claim:{worker}")
-        require(s["accepted"] and s["worker"] == worker, "Claim failed")
+        require(s["accepted"] is True and s["phase"] == "leased" and s["worker"] == worker,
+                "Claim failed")
         return ":".join(str(s[f]) for f in ("job", "worker", "attempt", "deadline"))
 
 
@@ -95,27 +96,30 @@ def execute(run, gate, mode, processes):
         gate.apply("tick")
     require(gate.states[-1]["phase"] == "ready", "Lease failed to expire")
     b = gate.claim(2)
+    active = gate.states[-1]
     second = candidate(run, "B", mode, b, processes)
     first.send_signal(signal.SIGCONT)
     print("Agent A resumed", flush=True)
-    results = []
-    for who, process, receipt in [("A", first, a), ("B", second, b)]:
+
+    def submit(who, process, receipt):
         result = receive(run, who, process, receipt)
         state = gate.apply("ack:" + result["receipt"])
+        require(isinstance(state["accepted"], bool), "Invalid gate decision")
         result["accepted"] = state["accepted"]
-        results.append(result)
-        if state["accepted"]:
-            # Exclusive creation. A receipt is consumed before any output is published.
-            with (run / "accepted.patch").open("x") as f:
-                f.write(result["patch"])
-            (run / "owner.txt").write_text(who + "\n")
-        if who == "A":
-            require(not state["accepted"] and state["worker"] == 2 and
-                    not (run / "accepted.patch").exists(), "Stale submission won")
-    require(state["accepted"] and state["phase"] == "done", "Final completion failed")
+        return result, state
+
+    stale, state = submit("A", first, a)
+    require(state == dict(active, accepted=False), "Stale submission did not preserve B's lease")
+    winner, state = submit("B", second, b)
+    require(state == dict(active, phase="done", worker=0, deadline=0), "Final completion failed")
+
+    # Publish only after the gate rejected A and completed B's exact attempt.
+    with (run / "accepted.patch").open("x") as f:
+        f.write(winner["patch"])
+    (run / "owner.txt").write_text(winner["worker"] + "\n")
     report = {"mode": mode, "model": MODEL[0], "revision": MODEL[1],
               "baseline": "test_threshold", "events": gate.events,
-              "states": gate.states, "results": results}
+              "states": gate.states, "results": [stale, winner]}
     (run / "result.json").write_text(json.dumps(report, indent=2) + "\n")
     return report
 

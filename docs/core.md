@@ -92,16 +92,25 @@ Build and run the example with the same Bazel commands above. This shorter versi
 
 Rejected operations leave the queue unchanged. A lease is valid strictly **before** its deadline. Time advances only on explicit clock operations. Moving across several deadlines processes them chronologically, breaking ties by increasing job ID. Expiry consumes the same retry budget as an explicit failure. A successful acknowledgement on the last attempt still completes the job.
 
-The implementation favors small batches. A lookup by job ID uses binary search. Admission can move existing rows, and finding a worker scans the job table. A clock advance scans the table for each distinct deadline it crosses. The optional `valid()` audit can take quadratic time when most jobs are ready.
+When IDs arrive in increasing order and there are no retries, the FIFO is the final segment of the job table. A claim checks the ID at the start of that segment. An immediate acknowledgement or failure usually names the preceding row. Both lookups fall back to binary search on an ID mismatch, so gaps, retries and out-of-order replies are safe. Settlement still checks every receipt field and the deadline, even on a one-job queue. The queue keeps completed and dead jobs, so the number of admitted IDs can grow much larger than the number of workers.
+
+Four 64-bit words track busy workers. A claim checks at most one bit regardless of the number of jobs. A successful grant sets that bit, and settlement or expiry clears it. Rejected commands leave the bits unchanged.
+
+- **Up to 16 admitted IDs.** The queue keeps a live count and remembers a shared deadline without allocating a lease index. With no live leases a worker lookup can immediately return empty. For mixed deadlines, the queue checks whether every lease is due and deadlines already run in order by job ID. If so, one pass returns all expired jobs. Otherwise the queue processes one deadline group at a time.
+- **From the 17th ID onward.** The queue indexes live job positions in deadline order, breaking ties by position in the ID-sorted table. It builds the index once, including any jobs already leased. When admission shifts existing rows, it also adjusts their indexed positions. At most 255 workers can hold leases, so worker lookup and index updates are bounded by 255 entries regardless of the retained history.
+- **Expiration.** A sparse or staggered group uses the due prefix of the index. If all active leases share a deadline and at least half the rows are leased, one sequential pass over the job table returns them in ID order. The cutoffs are implementation choices and do not change ordering or lease validity.
+
+The optional `valid()` audit reconstructs the busy workers from the job table and checks live counts, shared deadlines and exact index membership and order. It can still take quadratic time when most jobs are ready.
 
 ## What the contracts cover
 
-The [transition functions](../src/lib.rt) use [AnTT predicates](../specs/Lib.antt) on one job at a time. They can also be imported directly when an application maintains its own storage.
+The [transition functions](../src/lib.rt) use [AnTT predicates](../specs/Lib.antt) on one job at a time. Applications that maintain their own storage can import the six public functions directly. The queue also uses a private helper to construct receipts.
 
 | Function | Contract |
 | --- | --- |
 | `fresh` | Preserve the supplied ID and start ready, with zero attempts, worker and deadline. |
 | `grant` | Succeed exactly for a ready job with an available nonzero worker, remaining budget and a positive representable lease. Increment the attempt once and set the exact owner and deadline. |
+| `copy_receipt` | Copy ID, worker, attempt and deadline exactly. The `same_fields` predicate also defines the field comparison in `authorizes`. |
 | `authorizes` | Require a leased job, an exact match on ID, worker, attempt and deadline, and a tick strictly below the deadline. |
 | `settle` | Accept exactly the authorized receipts. Keep ID and attempt, clear ownership and select completion, retry or dead letter. |
 | `expire` | Release a leased job exactly when due, preserving its ID and attempt and clearing ownership. |
@@ -109,7 +118,7 @@ The [transition functions](../src/lib.rt) use [AnTT predicates](../specs/Lib.ant
 
 The contracts on `grant`, `settle` and `expire` require the **entire job** to stay unchanged after rejection. Callers of these low-level functions supply the worker's busy flag, clock, limits and records. Use `Queue` for a consistent owner of those values.
 
-The [collection code](../src/queue.rt) composes these transitions in Rattle's Rust dialect. FIFO order, ID lookup, detection of busy workers, expiration scheduling and accounting across jobs rely on implementation and runtime checks. The [simulator tests](simulator.md) enumerate all 50,625 four-command histories over the demo's 15 commands. That bounded check makes no claim about longer histories.
+The [collection code](../src/queue.rt) composes these transitions in Rattle's Rust dialect. The receipt proof covers the field copy. Choosing the right job, checking its phase in `Job::lease`, FIFO order, detecting busy workers, expiration scheduling and index consistency rely on implementation and runtime checks. The [simulator tests](simulator.md) enumerate all 50,625 four-command histories over the demo's 15 commands. That bounded check makes no claim about longer histories.
 
 ### Try breaking the deadline rule
 
@@ -136,11 +145,12 @@ The portable check uses Python 3 and a Rust compiler supporting edition 2024. Fr
 python3 -B scripts/portable.py
 ```
 
-The [driver](../scripts/portable.py) removes Rattle annotations in a temporary directory and uses `rustc` with overflow checks enabled. It runs the external example and this guide's shorter snippet, then compares the executable bodies with a [separate queue model](../scripts/model.rs). That model assigns sequence numbers to waiting jobs and sorts active leases by expiration. The library maintains a FIFO and advances one deadline at a time.
+The [driver](../scripts/portable.py) removes Rattle annotations in a temporary directory and uses `rustc` with overflow checks enabled. It runs the external example and this guide's shorter snippet, then compares the executable bodies with a [separate queue model](../scripts/model.rs). That model assigns sequence numbers to waiting jobs and sorts active leases at expiration time. The library maintains a FIFO and tracks active leases as described above.
 
 - 74,304 transition checks cover selected counter boundaries, all four phases and all 16 combinations of matching or mismatched receipt fields. Some inputs deliberately describe states that `Queue` itself cannot produce.
 - Boundary cases include a full 255 workers, 255 immediate attempts and the last representable clock tick.
 - 300 deterministic schedules of 300 operations each compare return values, clock, job records, FIFO order and ownership after every operation.
+- Three schedules grow the table under live leases, issue 255 leases in groups of 1, 16 or 255 per tick, cancel and reclaim jobs and compare partial and full expirations. The reference model checks every worker's receipt after each operation.
 
 The portable suite samples behavior and never checks any Rattle proof. Use the Bazel build above for native verification.
 
