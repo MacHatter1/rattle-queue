@@ -160,7 +160,9 @@ def verify(binary, *, check=None, write=None, all_ids=False):
         check_byte_ids(binary)
 
     # Export only rows obtained from the supplied executable after all checks.
-    data = b"globalThis.QUEUE_TRACES = " + compact(traces) + b";\n"
+    # Keep the browser fixture readable independently of the compact CLI protocol.
+    recording = json.dumps(traces, indent=2, allow_nan=False).encode("ascii")
+    data = b"globalThis.QUEUE_TRACES = " + recording + b";\n"
     if check is not None and check.read_bytes() != data:
         raise AssertionError(f"{check} differs from the simulator replay")
     if write is not None:
