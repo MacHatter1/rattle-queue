@@ -11,7 +11,7 @@ from portable import RUSTC, portable
 
 with tempfile.TemporaryDirectory() as d:
     for name, src, counts in [
-        ("lib", ROOT / "src/lib.rt", (0, 6, 12)),
+        ("lib", ROOT / "src/lib.rt", (0, 7, 13)),
         ("queue", ROOT / "src/queue.rt", (1, 0, 0)),
         ("main", HERE / "src/main.rt", (1, 0, 0)),
     ]:

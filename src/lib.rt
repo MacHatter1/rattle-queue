@@ -135,3 +135,11 @@ pub fn expire(job: &mut Job, now: u32, limit: u8) -> bool
     job.deadline = 0;
     true
 }
+
+/// Copy every field covered by the queue's ownership check.
+#[total]
+fn copy_receipt(job: Job) -> Lease
+    ensures { specs.same_fields job result }
+{
+    Lease { id: job.id, worker: job.worker, attempt: job.attempt, deadline: job.deadline }
+}

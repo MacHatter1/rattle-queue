@@ -9,13 +9,18 @@ import sys
 
 HERE = Path(__file__).resolve().parent
 MODEL = ("Llama-3.2-3B-Instruct-4bit", "7f0dc925e0d0afb0322d96f9255cfddf2ba5636e")
-EXPRESSION = r"(?:subtotal_cents\s*(?:>=?|<=?)\s*[0-9]{1,6}|[0-9]{1,6}\s*(?:>=?|<=?)\s*subtotal_cents)"
+# Only emit syntax valid in Python, including the spaces and decimal literal.
+INTEGER = r"(?:0|[1-9][0-9]{0,5})"
+OPERATOR = r"[ \t]*[<>]=?[ \t]*"
+EXPRESSION = re.compile(
+    rf"(?:return[ \t]+)?(subtotal_cents{OPERATOR}{INTEGER}|{INTEGER}{OPERATOR}subtotal_cents)"
+)
 
 
 def checked_line(raw):
     # No generated imports, calls, comments, dunder access or test edits.
     for line in raw.splitlines():
-        m = re.fullmatch(r"(?:return\s+)?(" + EXPRESSION + r")", line.strip(" `\t"))
+        m = EXPRESSION.fullmatch(line.strip(" `\t"))
         if m:
             return "    return " + m.group(1)
     raise ValueError("Expected one integer comparison")

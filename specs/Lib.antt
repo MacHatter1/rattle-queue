@@ -8,12 +8,16 @@ available job worker busy now ttl limit =
     (job.phase ≡ Ready) × (worker ≢ 0) × (busy ≡ false) ×
     (job.attempt < limit) × (0 < ttl) × (now + ttl ≤ 4294967295)
 
+-- Both receipt construction and settlement use these same four fields.
+abbrev pub same_fields : Job → Lease → Type 0
+same_fields job receipt =
+    (job.id ≡ receipt.id) × (job.worker ≡ receipt.worker) ×
+    (job.attempt ≡ receipt.attempt) × (job.deadline ≡ receipt.deadline)
+
 -- The deadline is exclusive. A matching ID alone never authorizes a write.
 abbrev pub owns : Job → Lease → ℕ → Type 0
 owns job receipt now =
-    (job.phase ≡ Leased) × (job.id ≡ receipt.id) ×
-    (job.worker ≡ receipt.worker) × (job.attempt ≡ receipt.attempt) ×
-    (job.deadline ≡ receipt.deadline) × (now < job.deadline)
+    (job.phase ≡ Leased) × (same_fields job receipt) × (now < job.deadline)
 
 -- Attempt counts include the original delivery.
 abbrev pub after_failure : ℕ → ℕ → Phase

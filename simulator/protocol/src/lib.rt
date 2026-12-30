@@ -103,33 +103,47 @@ impl Simulation {
     /// A syntactically valid event may still be rejected. Unavailable workers
     /// cannot respond, but their existing leases keep ticking inside the queue.
     pub fn apply(&mut self, event: Event) -> bool {
+        self.apply_observed(event).0
+    }
+
+    /// Return the decision and the exact receipt submitted to Queue::ack, if any.
+    /// An absent receipt and a rejected submission both leave the queue intact.
+    pub fn apply_observed(&mut self, event: Event) -> (bool, Option<Lease>) {
         let arg = event.argument;
         let prior = [self.queue.lease(1), self.queue.lease(2)];
-        let accepted = match event.verb {
-            b'T' => self.queue.step(),
-            b'E' => self.queue.expire_next(),
-            b'S' => match self.delayed(arg as u32) {
-                Some(old) => self.queue.ack(old),
-                None => false,
-            },
+        let (accepted, submitted) = match event.verb {
+            b'T' => (self.queue.step(), None),
+            b'E' => (self.queue.expire_next(), None),
+            b'A' | b'S' => {
+                // A delayed message can arrive even while its sender is offline.
+                let receipt = if event.verb == b'S' {
+                    self.delayed(arg as u32)
+                } else if self.online[(arg - 1) as usize] {
+                    prior[(arg - 1) as usize]
+                } else {
+                    None
+                };
+                match receipt {
+                    Some(token) => (self.queue.ack(token), Some(token)),
+                    None => (false, None),
+                }
+            }
             b'K' | b'R' => {
                 let online = &mut self.online[(arg - 1) as usize];
                 let requested = event.verb == b'R';
-                if *online == requested { return false; }
+                if *online == requested { return (false, None); }
                 *online = requested;
-                true
+                (true, None)
             }
             _ => {
-                if !self.online[(arg - 1) as usize] { return false; }
+                let worker = (arg - 1) as usize;
+                if !self.online[worker] { return (false, None); }
                 if event.verb == b'C' {
-                    self.queue.claim(arg).is_some()
+                    (self.queue.claim(arg).is_some(), None)
+                } else if let Some(token) = prior[worker] {
+                    (self.queue.fail(token), None)
                 } else {
-                    let Some(token) = self.queue.lease(arg) else { return false; };
-                    if event.verb == b'A' {
-                        self.queue.ack(token)
-                    } else {
-                        self.queue.fail(token)
-                    }
+                    (false, None)
                 }
             }
         };
@@ -147,6 +161,6 @@ impl Simulation {
                 }
             }
         }
-        accepted
+        (accepted, submitted)
     }
 }

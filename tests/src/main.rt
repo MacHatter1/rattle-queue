@@ -96,12 +96,230 @@ fn failure_order() {
     assert!(q.valid());
 }
 
+fn lookup_boundaries() {
+    let mut q = Queue::new();
+    assert!(q.job(0).is_none() && q.job(u32::MAX).is_none());
+    for id in [11, 14, u32::MAX, 10] { assert!(q.enqueue(id)); }
+    assert_eq!(q.job(11).unwrap().id, 11);
+    assert!(q.job(9).is_none() && q.job(12).is_none() && q.job(13).is_none());
+    assert!(!q.enqueue(14));
+    assert!(q.enqueue(12) && q.enqueue(13));
+    assert_eq!(q.job(14).unwrap().id, 14);
+    assert!(q.enqueue(0));
+    assert!(q.job(u32::MAX - 1).is_none() && !q.enqueue(u32::MAX));
+    for id in [11, 14, u32::MAX, 10, 12, 13, 0] {
+        let token = q.claim(1).unwrap();
+        assert_eq!(token.id, id);
+        assert!(q.ack(token) && q.valid());
+    }
+}
+
+fn out_of_order_replies() {
+    let forged = Lease { id: 0, worker: 1, attempt: 1, deadline: 3 };
+    for size in [3u32, 16, 17] {
+        let mut q = Queue::new();
+        assert!(!q.ack(forged) && !q.fail(forged) && !q.expire_next());
+        for id in 0..size { assert!(q.enqueue(id)); }
+        assert!(!q.ack(forged) && !q.fail(forged) && q.valid());
+
+        let first = q.claim(1).unwrap();
+        let second = q.claim(255).unwrap();
+        // The most recent row is leased, but belongs to another worker.
+        assert!(!q.ack(Lease { id: second.id, ..first }));
+        assert!(!q.fail(Lease { id: size, ..first }));
+        assert!(q.fail(first) && !q.ack(first));
+        assert_eq!(q.lease(255), Some(second));
+        assert!(q.ack(second) && q.valid());
+        assert_eq!(q.ready()[0], 2);
+        assert_eq!(q.ready().last(), Some(&0));
+    }
+}
+
+fn last_lease() {
+    for size in [16u32, 17] {
+        for jump in [false, true] {
+            for attempts in [1u8, 2] {
+                let mut q = Queue::with_limits(u32::MAX, attempts).unwrap();
+                for id in 0..size { assert!(q.enqueue(id)); }
+                let first = q.claim(1).unwrap();
+                let last = q.claim(255).unwrap();
+                assert!(q.ack(first) && q.advance(u32::MAX - 1));
+                assert_eq!(q.lease(255), Some(last));
+                assert!(if jump { q.expire_next() } else { q.step() });
+                assert_eq!(q.tick(), u32::MAX);
+                assert!(q.lease(255).is_none() && !q.ack(last) && !q.fail(last));
+                assert_eq!(q.ready()[0], 2);
+                if attempts == 1 {
+                    assert_eq!(q.job(1).unwrap().phase, Phase::Dead);
+                    assert_eq!(q.ready().len(), (size - 2) as usize);
+                } else {
+                    assert_eq!(q.ready().last(), Some(&1));
+                    assert_eq!(q.ready().len(), (size - 1) as usize);
+                }
+                assert!(!q.expire_next() && !q.step() && q.valid());
+            }
+        }
+    }
+}
+
+fn growing_queue() {
+    // Repeat the same deliveries as retained rows accumulate. Insertions
+    // move live jobs in the ID-sorted table, including during a tied batch.
+    for size in [8u32, 15, 16, 17, 256, 4096] {
+        let mut q = Queue::with_limits(3, 2).unwrap();
+        for i in 0..size - 8 {
+            assert!(q.enqueue(100 + i));
+            let receipt = q.claim(1).unwrap();
+            assert!(q.ack(receipt));
+        }
+        assert!(q.enqueue(u32::MAX));
+        let high = q.claim(255).unwrap();
+        assert!(q.enqueue(40));
+        let middle = q.claim(2).unwrap();
+        assert!(q.enqueue(20));
+        let low = q.claim(1).unwrap();
+        assert!(q.ack(middle));
+        assert!(q.step());
+        assert!(q.enqueue(10) && q.enqueue(0));
+        let ten = q.claim(2).unwrap();
+        let zero = q.claim(3).unwrap();
+        assert!(q.step());
+        assert!(q.enqueue(30));
+        let stale = q.claim(4).unwrap();
+        assert!(q.fail(stale));
+        let last = q.claim(4).unwrap();
+        assert_eq!(last, Lease { attempt: 2, ..stale });
+        assert!(!q.fail(stale) && !q.ack(stale));
+        assert!(q.enqueue(1) && q.enqueue(35));
+        let one = q.claim(5).unwrap();
+        assert_eq!(q.jobs().len(), size as usize);
+        assert!(q.claim(255).is_none() && !q.enqueue(0));
+        for token in [high, low, ten, zero, last, one] {
+            assert_eq!(q.lease(token.worker), Some(token));
+        }
+        assert!(q.valid());
+
+        // Drain only the earliest tie, then cross two more deadlines.
+        assert!(q.expire_next());
+        assert_eq!(q.tick(), 3);
+        assert_eq!(q.ready(), &[35, 20, u32::MAX]);
+        assert!(q.lease(255).is_none() && q.lease(1).is_none());
+        assert_eq!(q.lease(3), Some(zero));
+        assert!(q.valid());
+        assert!(q.advance(5));
+        assert_eq!(q.ready(), &[35, 20, u32::MAX, 0, 10, 1]);
+        assert_eq!(q.job(30).unwrap().phase, Phase::Dead);
+        assert_eq!(q.job(40).unwrap().phase, Phase::Done);
+        assert!(!q.expire_next() && q.valid());
+    }
+}
+
+fn worker_boundaries() {
+    // Exercise both sides of each worker word, including equal bit offsets.
+    for size in [12u32, 32] {
+        let mut q = Queue::new();
+        for id in 0..size { assert!(q.enqueue(id)); }
+        for worker in [1, 63, 64, 127, 128, 191, 192, 255] {
+            let token = q.claim(worker).unwrap();
+            assert!(q.claim(worker).is_none());
+            assert_eq!(q.lease(worker), Some(token));
+        }
+        assert!(q.lease(0).is_none() && q.claim(0).is_none());
+        let old = q.lease(128).unwrap();
+        assert!(q.fail(old));
+        assert!(q.step());
+        let next = q.claim(128).unwrap();
+        assert!(!q.ack(old) && q.claim(128).is_none());
+        assert!(q.valid() && q.expire_next());
+        assert_eq!(q.lease(128), Some(next));
+        assert!(q.lease(64).is_none() && q.lease(192).is_none());
+        assert!(q.ack(next) && q.valid());
+        assert!(!q.expire_next());
+    }
+}
+
+fn small_ties() {
+    for full in [false, true] {
+        let mut q = Queue::with_limits(2, 2).unwrap();
+        assert!(q.enqueue(20));
+        let stale = q.claim(255).unwrap();
+        assert!(q.fail(stale));
+        let last = q.claim(255).unwrap();
+        assert_eq!(last, Lease { attempt: 2, ..stale });
+
+        // Grow around the live singleton. Only the middle ID is on its last try.
+        assert!(q.enqueue(40) && q.enqueue(0));
+        assert!(!q.ack(stale) && q.claim(255).is_none());
+        assert_eq!(q.lease(255), Some(last));
+        assert_eq!(q.claim(64).unwrap().id, 40);
+        if full { assert_eq!(q.claim(1).unwrap().id, 0); }
+        assert!(q.advance(1) && q.valid());
+        assert!(q.advance(2));
+        // Zero either waited at the head or expired ahead of 40.
+        assert_eq!(q.ready(), &[0, 40]);
+        assert_eq!(q.job(0).unwrap().attempt, if full { 1 } else { 0 });
+        assert_eq!(q.job(20).unwrap().phase, Phase::Dead);
+        assert!(!q.ack(last) && !q.expire_next() && q.valid());
+        assert_eq!(q.claim(255).unwrap().id, 0);
+    }
+}
+
+fn mixed_deadlines() {
+    // The second group ties. An acknowledged job leaves a hole in ID order.
+    for ids in [[0, 1, 3, 2], [3, 1, 2, 0]] {
+        for partial in [false, true] {
+            let mut q = Queue::new();
+            for id in ids { assert!(q.enqueue(id)); }
+            let first = q.claim(1).unwrap();
+            let canceled = q.claim(2).unwrap();
+            assert!(q.ack(canceled) && q.step());
+            let a = q.claim(2).unwrap();
+            let b = q.claim(3).unwrap();
+            assert!(q.enqueue(4));
+            if partial {
+                assert!(q.advance(3));
+                assert_eq!(q.ready(), &[4, first.id]);
+                assert_eq!(q.lease(2), Some(a));
+                assert_eq!(q.lease(3), Some(b));
+                assert!(q.valid());
+            }
+            assert!(q.advance(4));
+            assert_eq!(q.ready(), &[4, first.id, a.id.min(b.id), a.id.max(b.id)]);
+            assert!(!q.expire_next() && !q.ack(first) && q.valid());
+        }
+    }
+}
+
+fn tied_batches() {
+    // Just below, at and above half occupancy, with a real MAX deadline.
+    for workers in [9u8, 10, 11] {
+        let mut q = Queue::with_limits(u32::MAX, 2).unwrap();
+        for i in 0..20 { assert!(q.enqueue(19 - i)); }
+        for worker in 1..=workers { q.claim(worker).unwrap(); }
+        assert!(q.advance(u32::MAX - 1));
+        assert!(!q.advance(u32::MAX - 1));
+        assert!(q.claim(255).is_none());
+        assert!(q.valid() && q.expire_next());
+        let split = 20 - workers as usize;
+        for i in 0..split { assert_eq!(q.ready()[i], (split - 1 - i) as u32); }
+        for i in split..20 { assert_eq!(q.ready()[i], i as u32); }
+        assert_eq!(q.ready().len(), 20);
+        assert_eq!(q.tick(), u32::MAX);
+        assert!(!q.expire_next() && !q.step() && q.valid());
+    }
+}
+
 fn limits() {
     assert!(Queue::with_limits(0, 1).is_none());
     assert!(Queue::with_limits(1, 0).is_none());
     let mut q = Queue::with_limits(1, 3).unwrap();
     assert!(q.enqueue(0));
+    assert!(q.claim(0).is_none());
     let old = q.claim(1).unwrap();
+    assert!(!q.ack(Lease { id: 1, ..old }));
+    assert!(!q.fail(Lease { id: u32::MAX, ..old }));
+    assert_eq!(q.lease(1), Some(old));
+    assert!(q.valid());
     assert!(q.fail(old));
     let second = q.claim(2).unwrap();
     assert_eq!(second.attempt, 2);
@@ -134,6 +352,14 @@ fn limits() {
     assert!(!time.step());
     assert_eq!(time.tick(), u32::MAX);
     assert!(time.valid());
+
+    let mut single = Queue::new();
+    assert!(single.enqueue(u32::MAX));
+    let only = single.claim(255).unwrap();
+    assert!(single.ack(only) && !single.ack(only));
+    assert!(single.lease(255).is_none() && !single.expire_next() && single.valid());
+    assert!(single.enqueue(0));
+    assert_eq!(single.claim(255).unwrap().id, 0);
 }
 
 fn crash_and_recovery() {
@@ -170,40 +396,120 @@ fn crash_and_recovery() {
     assert_eq!(resumed.queue().job(101).unwrap().phase, Phase::Done);
 }
 
-// Inspect the records directly, independently of Queue::valid().
-fn accounting(q: &Queue) {
-    let mut ready = 0;
-    let mut active = [false; 2];
-    assert_eq!(q.jobs().len(), 3);
-    for (i, job) in q.jobs().iter().enumerate() {
-        assert_eq!(job.id, 101 + i as u32);
-        assert!(job.attempt <= 3);
-        let mut entries = 0;
-        for &id in q.ready() {
-            if id == job.id { entries += 1; }
-        }
-        if job.phase == Phase::Ready {
-            ready += 1;
-            assert_eq!(entries, 1);
-            assert!(job.attempt < 3);
-        } else {
-            assert_eq!(entries, 0);
-            assert!(job.attempt > 0);
-        }
-        if job.phase == Phase::Leased {
-            assert!(job.worker == 1 || job.worker == 2);
-            let w = (job.worker - 1) as usize;
-            assert!(!active[w]);
-            active[w] = true;
-            assert!(job.deadline > q.tick() && job.deadline - q.tick() <= 3);
-        } else {
-            assert_eq!(job.worker, 0);
-            assert_eq!(job.deadline, 0);
-        }
-        if job.phase == Phase::Dead { assert_eq!(job.attempt, 3); }
+// Predict each prefix from the input alone. Never use the simulator's output
+// as the starting point for the next prediction.
+struct Ledger {
+    tick: u32,
+    online: [bool; 2],
+    ready: Vec<u32>,
+    jobs: [Job; 3],
+    delayed: [Option<Lease>; 3],
+}
+
+impl Ledger {
+    fn new(mut ids: [u32; 3]) -> Self {
+        let ready = ids.to_vec();
+        ids.sort_unstable();
+        let mut jobs = [Job { id: 0, phase: Phase::Ready, attempt: 0, worker: 0, deadline: 0 }; 3];
+        for i in 0..3 { jobs[i].id = ids[i]; }
+        Self { tick: 0, online: [true; 2], ready, jobs, delayed: [None; 3] }
     }
-    assert_eq!(q.ready().len(), ready);
-    assert!(q.valid());
+
+    fn release(&mut self, i: usize, done: bool) {
+        let job = &mut self.jobs[i];
+        self.delayed[i] = Some(Lease {
+            id: job.id, worker: job.worker, attempt: job.attempt, deadline: job.deadline,
+        });
+        job.worker = 0;
+        job.deadline = 0;
+        job.phase = if done {
+            Phase::Done
+        } else if job.attempt == 3 {
+            Phase::Dead
+        } else {
+            self.ready.push(job.id);
+            Phase::Ready
+        };
+    }
+
+    fn apply(&mut self, word: &str) -> (bool, Option<Lease>) {
+        let op = word.as_bytes()[0];
+        if op == b'S' {
+            let id = word[1..].parse::<u32>().unwrap();
+            let receipt = self.jobs.iter().position(|j| j.id == id).and_then(|i| self.delayed[i]);
+            return (false, receipt);
+        }
+        if op == b'T' || op == b'E' {
+            if op == b'T' {
+                self.tick += 1;
+            } else {
+                let due = self.jobs.iter().filter(|j| j.worker != 0).map(|j| j.deadline).min();
+                let Some(tick) = due else { return (false, None); };
+                self.tick = tick;
+            }
+            // Both clock commands stop at or before the earliest live deadline.
+            for i in 0..3 {
+                if self.jobs[i].deadline == self.tick { self.release(i, false); }
+            }
+            return (true, None);
+        }
+        let worker = word.as_bytes()[1] - b'0';
+        let online = &mut self.online[(worker - 1) as usize];
+        if op == b'K' || op == b'R' {
+            let changed = *online != (op == b'R');
+            *online = op == b'R';
+            return (changed, None);
+        }
+        if !*online { return (false, None); }
+        let active = self.jobs.iter().position(|j| j.worker == worker);
+        match op {
+            b'C' => {
+                if active.is_some() || self.ready.is_empty() { return (false, None); }
+                let id = self.ready.remove(0);
+                let job = self.jobs.iter_mut().find(|j| j.id == id).unwrap();
+                job.phase = Phase::Leased;
+                job.attempt += 1;
+                job.worker = worker;
+                job.deadline = self.tick + 3;
+                (true, None)
+            }
+            b'A' | b'F' => {
+                let Some(i) = active else { return (false, None); };
+                self.release(i, op == b'A');
+                (true, if op == b'A' { self.delayed[i] } else { None })
+            }
+            _ => panic!("unexpected test command"),
+        }
+    }
+
+    fn check(&self, sim: &Simulation) {
+        let q = sim.queue();
+        assert_eq!(q.tick(), self.tick);
+        assert_eq!(sim.online(), self.online);
+        assert_eq!(q.jobs(), &self.jobs);
+        assert_eq!(q.ready(), self.ready.as_slice());
+        for (i, job) in self.jobs.iter().enumerate() {
+            assert_eq!(sim.delayed(job.id), self.delayed[i]);
+        }
+        assert!(q.valid());
+    }
+}
+
+fn repeated_deliveries() {
+    // Packet order differs from the ID order used for simultaneous expiry.
+    let mut sim = Simulation::from_frame(&[68, 81, 1, 0, 3, 255, 0, 17]).unwrap();
+    let mut ledger = Ledger::new([255, 0, 17]);
+    ledger.check(&sim);
+    for word in [
+        "S0", "S1", "C1", "C2", "E", "C1", "A1", // Expire both, then finish 17.
+        "C2", "C1", "S0", "S255", "F1", "C1", "S255", // Only the attempt changes.
+        "E", "C2", "S0", "A2", "S0", "E", "C2",
+    ] {
+        assert_eq!(sim.apply_observed(parse_event(word).unwrap()), ledger.apply(word));
+        ledger.check(&sim);
+    }
+    assert_eq!(sim.queue().job(255).unwrap().phase, Phase::Dead);
+    assert_eq!(sim.queue().job(0).unwrap().phase, Phase::Done);
 }
 
 fn sweep() {
@@ -218,42 +524,14 @@ fn sweep() {
     for code in 0..histories {
         let mut path = code;
         let mut sim = simulation();
+        let mut ledger = Ledger::new([101, 102, 103]);
+        ledger.check(&sim);
         for _ in 0..4 {
             let op = path % n;
             path /= n;
-            let w = op % 2;
-            let queue = sim.queue();
-            let tick = queue.tick();
-            let before: Vec<Job> = queue.jobs().to_vec();
-            let ready = queue.ready().to_vec();
-            let online = sim.online();
-            let prior = [sim.delayed(101), sim.delayed(102), sim.delayed(103)];
-            let mut busy = [false, false];
-            for job in &before {
-                if job.phase == Phase::Leased {
-                    busy[(job.worker - 1) as usize] = true;
-                }
-            }
-            let expected = match op {
-                0 | 1 => online[w] && !busy[w] && !ready.is_empty(),
-                2 | 3 => online[w],
-                4 | 5 => !online[w],
-                6 | 7 | 8 | 9 => online[w] && busy[w],
-                10 => true,
-                11 => busy[0] || busy[1],
-                _ => false,
-            };
-            let accepted = sim.apply(events[op]);
-            assert_eq!(accepted, expected);
-            let after = sim.queue();
-            accounting(after);
-            if !accepted {
-                assert_eq!(after.jobs(), before.as_slice());
-                assert_eq!(after.ready(), ready.as_slice());
-                assert_eq!(after.tick(), tick);
-                assert_eq!(sim.online(), online);
-                assert_eq!(prior, [sim.delayed(101), sim.delayed(102), sim.delayed(103)]);
-            }
+            let expected = ledger.apply(names[op]);
+            assert_eq!(sim.apply_observed(events[op]), expected);
+            ledger.check(&sim);
         }
     }
     println!("{} four-event histories, {} checked steps including repeated prefixes", histories, histories * 4);
@@ -263,8 +541,17 @@ fn main() {
     protocol_errors();
     identity_and_deadlines();
     failure_order();
+    lookup_boundaries();
+    out_of_order_replies();
+    last_lease();
+    growing_queue();
+    worker_boundaries();
+    small_ties();
+    mixed_deadlines();
+    tied_batches();
     limits();
     crash_and_recovery();
     sweep();
+    repeated_deliveries();
     println!("Diamondback runtime checks passed");
 }
