@@ -29,7 +29,7 @@ Place these entries in [`MODULE.bazel`](../examples/consumer/MODULE.bazel), adju
 
 ```python
 bazel_dep(name = "rattle")
-bazel_dep(name = "rattle_queue", version = "0.1.0")
+bazel_dep(name = "rattle_queue", version = "0.1.1")
 local_path_override(module_name = "rattle_queue", path = "../rattle-queue")
 ```
 
